@@ -1050,6 +1050,14 @@ dxil_spv_result dxil_spv_converter_add_option(dxil_spv_converter converter, cons
 		break;
 	}
 
+	case DXIL_SPV_OPTION_IVYBRIDGE_COMPAT:
+	{
+	    OptionIvyBridgeCompat helper;
+	    helper.enable = reinterpret_cast<const dxil_spv_option_ivybridge_compat *>(option)->enable == DXIL_SPV_TRUE;
+	    converter->options.emplace_back(duplicate(helper));
+	    break;
+	}
+
 	case DXIL_SPV_OPTION_PHYSICAL_STORAGE_BUFFER:
 	{
 		OptionPhysicalStorageBuffer helper;

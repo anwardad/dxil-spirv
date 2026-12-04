@@ -289,6 +289,7 @@ enum class Option : uint32_t
 	ShaderAbort = 55,
 	ConservativeSSBOVectorization = 56,
 	// 57 is removed.
+	IvyBridgeCompat = 57,
 	Count
 };
 
@@ -367,6 +368,15 @@ struct OptionBindlessCBVSSBOEmulation : OptionBase
 	{
 	}
 	bool enable = false;
+};
+
+struct OptionIvyBridgeCompat : OptionBase
+{
+    OptionIvyBridgeCompat()
+        : OptionBase(Option::IvyBridgeCompat)
+    {
+    }
+    bool enable = false;
 };
 
 struct OptionPhysicalStorageBuffer : OptionBase

@@ -762,6 +762,7 @@ struct Converter::Impl
 		unsigned inline_ubo_descriptor_binding = 0;
 		bool inline_ubo_enable = false;
 		bool bindless_cbv_ssbo_emulation = false;
+		bool ivybridge_compat = false;
 		bool physical_storage_buffer = false;
 
 		unsigned sbt_descriptor_size_srv_uav_cbv_log2 = 0;

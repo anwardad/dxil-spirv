@@ -508,6 +508,7 @@ typedef enum dxil_spv_option
 	DXIL_SPV_OPTION_SHADER_ABORT = 55,
 	DXIL_SPV_OPTION_CONSERVATIVE_SSBO_VECTORIZATION = 56,
 	DXIL_SPV_OPTION_LEGACY_STRUCTURIZER = 57, /* This is immediately deprecated and will be removed at some point. */
+    DXIL_SPV_OPTION_IVYBRIDGE_COMPAT = 58,
 	DXIL_SPV_OPTION_INT_MAX = 0x7fffffff
 } dxil_spv_option;
 
@@ -579,6 +580,12 @@ typedef struct dxil_spv_option_bindless_cbv_ssbo_emulation
 	dxil_spv_option_base base;
 	dxil_spv_bool enable;
 } dxil_spv_option_bindless_cbv_ssbo_emulation;
+
+typedef struct dxil_spv_option_ivybridge_compat
+{
+    dxil_spv_option_base base;
+    dxil_spv_bool enable;
+} dxil_spv_option_ivybridge_compat;
 
 typedef struct dxil_spv_option_physical_storage_buffer
 {

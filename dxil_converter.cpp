@@ -9751,6 +9751,13 @@ void Converter::Impl::set_option(const OptionBase &cap)
 		break;
 	}
 
+	case Option::IvyBridgeCompat:
+	{
+	    auto &ivybridge = static_cast<const OptionIvyBridgeCompat &>(cap);
+	    options.ivybridge_compat = ivybridge.enable;
+	    break;
+	}
+
 	case Option::PhysicalStorageBuffer:
 	{
 		auto &psb = static_cast<const OptionPhysicalStorageBuffer &>(cap);

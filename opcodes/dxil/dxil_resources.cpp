@@ -1110,6 +1110,25 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 	auto storage = get_resource_storage_class(impl, base_resource_id);
 	is_non_uniform = false;
 
+	/*
+	 * Ivy Bridge lacks non-uniform descriptor indexing. It does support
+	 * dynamically uniform indexing for images and ordinary UBO/SSBO arrays.
+	 * Do not apply this optimization to global bindless heaps, local SBT
+	 * descriptors, or buffer resources that may use texel-buffer descriptors.
+	 */
+	const bool is_buffer_resource =
+	        reference.resource_kind == DXIL::ResourceKind::TypedBuffer ||
+	        reference.resource_kind == DXIL::ResourceKind::StructuredBuffer ||
+	        reference.resource_kind == DXIL::ResourceKind::RawBuffer;
+	const bool supports_dynamic_indexing =
+	        !is_buffer_resource || storage == spv::StorageClassStorageBuffer;
+	const bool index_is_supported_dynamic_uniform =
+	        impl.options.ivybridge_compat &&
+	        reference.base_resource_is_array && !reference.bindless &&
+	        reference.local_root_signature_entry < 0 &&
+	        instruction_offset_value && supports_dynamic_indexing &&
+	        value_is_statically_wave_uniform(impl, instruction_offset_value);
+
 	// If we index based on SBT, we must assume non-uniform, even for resources
 	// which are not arrayed, since in theory, the dispatch can process different SBTs concurrently,
 	// perhaps even within same subgroup, so have to be defensive.
@@ -1119,7 +1138,7 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 	if (reference.base_resource_is_array || reference.bindless)
 	{
 		if (reference.base_resource_is_array && instruction_offset_value && instruction_is_non_uniform)
-			is_non_uniform = true;
+			is_non_uniform = !index_is_supported_dynamic_uniform;
 
 		type_id = builder.getContainedTypeId(type_id);
 		Operation *op =
@@ -1172,7 +1191,7 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 			op->flags |= Operation::SinkableBit;
 		}
 
-		if (!is_non_uniform && instruction_offset_value && !impl.backend.skip_non_uniform_promotion)
+		if (!is_non_uniform && instruction_offset_value && !index_is_supported_dynamic_uniform && !impl.backend.skip_non_uniform_promotion)
 		{
 			bool analyze_plausible_non_uniform =
 					reference.resource_kind == DXIL::ResourceKind::CBuffer || impl.options.quirks.aggressive_nonuniform;
