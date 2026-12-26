@@ -529,6 +529,12 @@ spv::Id Converter::Impl::create_bindless_heap_variable(const BindlessInfo &info)
 
 		spv::Id type_id = 0;
 		auto storage = spv::StorageClassMax;
+		// Fixed descriptor arrays avoid Vulkan runtimeDescriptorArray support.
+		auto make_heap_array = [&](spv::Id element_type) {
+			if (options.bounded_descriptor_heap)
+				return builder().makeArrayType(element_type, builder().makeUintConstant(256), 0);
+			return builder().makeRuntimeArray(element_type);
+		};
 
 		switch (info.type)
 		{
@@ -544,7 +550,7 @@ spv::Id Converter::Impl::create_bindless_heap_variable(const BindlessInfo &info)
 				else
 				{
 					type_id = builder().makeAccelerationStructureType();
-					type_id = builder().makeRuntimeArray(type_id);
+					type_id = make_heap_array(type_id);
 					storage = spv::StorageClassUniformConstant;
 				}
 			}
@@ -581,7 +587,7 @@ spv::Id Converter::Impl::create_bindless_heap_variable(const BindlessInfo &info)
 				type_id = builder().makeImageType(sampled_type_id, image_dimension_from_resource_kind(info.kind), false,
 				                                  image_dimension_is_arrayed(info.kind),
 				                                  image_dimension_is_multisampled(info.kind), 1, spv::ImageFormatUnknown);
-				type_id = builder().makeRuntimeArray(type_id);
+				type_id = make_heap_array(type_id);
 				storage = spv::StorageClassUniformConstant;
 			}
 			break;
@@ -627,7 +633,7 @@ spv::Id Converter::Impl::create_bindless_heap_variable(const BindlessInfo &info)
 					builder().addDecoration(type_id, spv::DecorationBlock);
 					builder().addMemberName(type_id, 0, "counter");
 					builder().addMemberDecoration(type_id, 0, spv::DecorationOffset, 0);
-					type_id = builder().makeRuntimeArray(type_id);
+					type_id = make_heap_array(type_id);
 				}
 
 				storage = spv::StorageClassStorageBuffer;
@@ -663,7 +669,7 @@ spv::Id Converter::Impl::create_bindless_heap_variable(const BindlessInfo &info)
 				type_id = builder().makeImageType(sampled_type_id, image_dimension_from_resource_kind(info.kind), false,
 				                                  image_dimension_is_arrayed(info.kind),
 				                                  image_dimension_is_multisampled(info.kind), 2, info.format);
-				type_id = builder().makeRuntimeArray(type_id);
+				type_id = make_heap_array(type_id);
 				storage = spv::StorageClassUniformConstant;
 			}
 			break;
@@ -671,7 +677,7 @@ spv::Id Converter::Impl::create_bindless_heap_variable(const BindlessInfo &info)
 
 		case DXIL::ResourceType::Sampler:
 			type_id = builder().makeSamplerType();
-			type_id = builder().makeRuntimeArray(type_id);
+			type_id = make_heap_array(type_id);
 			storage = spv::StorageClassUniformConstant;
 			break;
 
@@ -695,7 +701,7 @@ spv::Id Converter::Impl::create_bindless_heap_variable(const BindlessInfo &info)
 			if (options.bindless_cbv_ssbo_emulation)
 				builder().addMemberDecoration(type_id, 0, spv::DecorationNonWritable);
 			builder().addMemberDecoration(type_id, 0, spv::DecorationOffset, 0);
-			type_id = builder().makeRuntimeArray(type_id);
+			type_id = make_heap_array(type_id);
 			storage = options.bindless_cbv_ssbo_emulation ? spv::StorageClassStorageBuffer : spv::StorageClassUniform;
 
 			if (bits == 16)
@@ -720,8 +726,11 @@ spv::Id Converter::Impl::create_bindless_heap_variable(const BindlessInfo &info)
 			return 0;
 		}
 
-		builder().addExtension("SPV_EXT_descriptor_indexing");
-		builder().addCapability(spv::CapabilityRuntimeDescriptorArrayEXT);
+		if (!options.bounded_descriptor_heap)
+		{
+			builder().addExtension("SPV_EXT_descriptor_indexing");
+			builder().addCapability(spv::CapabilityRuntimeDescriptorArrayEXT);
+		}
 		resource.var_id = create_variable(storage, type_id);
 
 		if (options.extended_non_semantic_info)
