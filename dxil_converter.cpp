@@ -9947,6 +9947,13 @@ void Converter::Impl::set_option(const OptionBase &cap)
 		break;
 	}
 
+	case Option::BoundedDescriptorHeap:
+	{
+		auto &c = static_cast<const OptionBoundedDescriptorHeap &>(cap);
+		options.bounded_descriptor_heap = c.enabled;
+		break;
+	}
+
 	case Option::ComputeShaderDerivativesNV:
 	{
 		auto &c = static_cast<const OptionComputeShaderDerivativesNV &>(cap);
