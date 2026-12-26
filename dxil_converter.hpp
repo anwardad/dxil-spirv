@@ -289,6 +289,7 @@ enum class Option : uint32_t
 	ShaderAbort = 55,
 	ConservativeSSBOVectorization = 56,
 	// 57 is removed.
+	BoundedDescriptorHeap = 58,
 	Count
 };
 
@@ -703,6 +704,16 @@ struct OptionDescriptorHeapRobustness : OptionBase
 {
 	OptionDescriptorHeapRobustness()
 		: OptionBase(Option::DescriptorHeapRobustness)
+	{
+	}
+
+	bool enabled = false;
+};
+
+struct OptionBoundedDescriptorHeap : OptionBase
+{
+	OptionBoundedDescriptorHeap()
+		: OptionBase(Option::BoundedDescriptorHeap)
 	{
 	}
 
