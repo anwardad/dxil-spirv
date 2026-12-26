@@ -1345,6 +1345,15 @@ dxil_spv_result dxil_spv_converter_add_option(dxil_spv_converter converter, cons
 		break;
 	}
 
+	case DXIL_SPV_OPTION_BOUNDED_DESCRIPTOR_HEAP:
+	{
+		OptionBoundedDescriptorHeap helper;
+		auto *bounded = reinterpret_cast<const dxil_spv_option_bounded_descriptor_heap *>(option);
+		helper.enabled = bounded->enabled;
+		converter->options.emplace_back(duplicate(helper));
+		break;
+	}
+
 	case DXIL_SPV_OPTION_COMPUTE_SHADER_DERIVATIVES_NV:
 	{
 		OptionComputeShaderDerivativesNV helper;
