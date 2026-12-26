@@ -1192,6 +1192,12 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 			}
 		}
 
+		if (impl.options.bounded_descriptor_heap && is_non_uniform)
+		{
+			LOGE("Bounded descriptor heap mode cannot compile a non-uniform descriptor access.\n");
+			return false;
+		}
+
 		if (impl.options.instruction_instrumentation.enabled &&
 		    impl.options.instruction_instrumentation.type == InstructionInstrumentationType::ExpectAssume &&
 		    !is_non_uniform && reference.base_resource_is_array &&
