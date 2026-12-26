@@ -805,6 +805,9 @@ struct Converter::Impl
 		bool propagate_precise = false;
 		bool force_precise = false;
 		bool descriptor_heap_robustness = false;
+		// Restrict descriptor heap accesses to wave-uniform indices when using
+		// a fixed-size descriptor array without Vulkan descriptor indexing.
+		bool bounded_descriptor_heap = false;
 		bool supports_quad_control = false;
 		bool supports_maximal_reconvergence = false;
 		bool force_maximal_reconvergence = false;
