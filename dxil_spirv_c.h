@@ -508,6 +508,7 @@ typedef enum dxil_spv_option
 	DXIL_SPV_OPTION_SHADER_ABORT = 55,
 	DXIL_SPV_OPTION_CONSERVATIVE_SSBO_VECTORIZATION = 56,
 	DXIL_SPV_OPTION_LEGACY_STRUCTURIZER = 57, /* This is immediately deprecated and will be removed at some point. */
+	DXIL_SPV_OPTION_BOUNDED_DESCRIPTOR_HEAP = 58,
 	DXIL_SPV_OPTION_INT_MAX = 0x7fffffff
 } dxil_spv_option;
 
@@ -775,6 +776,12 @@ typedef struct dxil_spv_option_descriptor_heap_robustness
 	dxil_spv_option_base base;
 	dxil_spv_bool enabled;
 } dxil_spv_option_descriptor_heap_robustness;
+
+typedef struct dxil_spv_option_bounded_descriptor_heap
+{
+	dxil_spv_option_base base;
+	dxil_spv_bool enabled;
+} dxil_spv_option_bounded_descriptor_heap;
 
 typedef struct dxil_spv_option_compute_shader_derivatives_nv
 {
