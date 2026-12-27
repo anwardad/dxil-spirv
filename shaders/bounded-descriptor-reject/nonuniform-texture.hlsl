@@ -1,0 +1,6 @@
+float4 main(float2 uv : TEXCOORD0, nointerpolation uint descriptor_index : TEXCOORD1) : SV_Target
+{
+    Texture2D<float4> texture = ResourceDescriptorHeap[NonUniformResourceIndex(descriptor_index)];
+    SamplerState sampler = SamplerDescriptorHeap[0];
+    return texture.Sample(sampler, uv);
+}
