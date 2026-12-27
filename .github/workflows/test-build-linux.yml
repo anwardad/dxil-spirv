@@ -41,3 +41,7 @@ jobs:
     - name: Validate bounded descriptor shader
       run: |
         ./test_shaders.py shaders --subfolder bounded-descriptor --dxc external/dxc-build/bin/dxc --dxil-spirv build-native-gcc/dxil-spirv
+
+    - name: Verify divergent image and sampler accesses are rejected safely
+      run: |
+        python3 test_bounded_descriptor_rejections.py external/dxc-build/bin/dxc build-native-gcc/dxil-spirv
