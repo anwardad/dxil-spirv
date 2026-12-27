@@ -192,6 +192,7 @@ static void print_help()
 	     "\t[--force-unroll]\n"
 	     "\t[--subgroup-size minimum maximum]\n"
 	     "\t[--descriptor-heap-robustness]\n"
+	     "\t[--bounded-descriptor-heap]\n"
 	     "\t[--no-compute-shader-derivatives]\n"
 	     "\t[--quad-control-maximal-reconvergence]\n"
 	     "\t[--force-maximal-reconvergence]\n"
@@ -262,6 +263,7 @@ struct Arguments
 	bool force_branch = false;
 	bool force_unroll = false;
 	bool descriptor_heap_robustness = false;
+	bool bounded_descriptor_heap = false;
 	bool compute_shader_derivatives = true;
 	bool quad_control_maximal_reconvergence = false;
 	bool force_maximal_reconvergence = false;
@@ -907,6 +909,9 @@ int main(int argc, char **argv)
 	cbs.add("--descriptor-heap-robustness", [&](CLIParser &) {
 		args.descriptor_heap_robustness = true;
 	});
+	cbs.add("--bounded-descriptor-heap", [&](CLIParser &) {
+		args.bounded_descriptor_heap = true;
+	});
 	cbs.add("--no-compute-shader-derivatives", [&](CLIParser &) {
 		args.compute_shader_derivatives = false;
 	});
@@ -1268,6 +1273,13 @@ int main(int argc, char **argv)
 		const dxil_spv_option_descriptor_heap_robustness robustness = { { DXIL_SPV_OPTION_DESCRIPTOR_HEAP_ROBUSTNESS },
 			                                                            DXIL_SPV_TRUE };
 		dxil_spv_converter_add_option(converter, &robustness.base);
+	}
+
+	if (args.bounded_descriptor_heap)
+	{
+		const dxil_spv_option_bounded_descriptor_heap bounded = {
+			{ DXIL_SPV_OPTION_BOUNDED_DESCRIPTOR_HEAP }, DXIL_SPV_TRUE };
+		dxil_spv_converter_add_option(converter, &bounded.base);
 	}
 
 	{
