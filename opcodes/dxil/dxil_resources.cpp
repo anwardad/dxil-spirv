@@ -1210,8 +1210,22 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 
 		if (impl.options.bounded_descriptor_heap && is_non_uniform)
 		{
-			LOGE("Bounded descriptor heap mode cannot compile a non-uniform descriptor access.\n");
-			return false;
+			/* The legacy bounded path represents buffer descriptors as StorageBuffer
+			 * arrays. Ivy Bridge's Vulkan driver supports native non-uniform indexing
+			 * for this descriptor class, but not for sampled images, samplers, or
+			 * storage images. Keep those resource classes on the conservative failure
+			 * path until they have a legal lowering. */
+			if (storage == spv::StorageClassStorageBuffer)
+			{
+				builder.addExtension("SPV_EXT_descriptor_indexing");
+				builder.addCapability(spv::CapabilityShaderNonUniform);
+				builder.addCapability(spv::CapabilityStorageBufferArrayNonUniformIndexing);
+			}
+			else
+			{
+				LOGE("Bounded descriptor heap mode cannot compile non-uniform indexing for this descriptor type.\\n");
+				return false;
+			}
 		}
 
 		if (impl.options.instruction_instrumentation.enabled &&
