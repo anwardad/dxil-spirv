@@ -650,25 +650,23 @@ static spv::Id build_adjusted_descriptor_indexing(Converter::Impl &impl,
 	return build_bindless_heap_offset(impl, 0, base_offset, dynamic_offset);
 }
 
-/* Select a bounded descriptor through constant-index access chains.
- * Every OpAccessChain uses a literal index. The per-invocation pointer is
- * selected with the Vulkan 1.1 variable-pointers feature, avoiding non-uniform
- * descriptor-array indexing. The index has already been clamped to [0, 255]. */
+/* Select a bounded SSBO descriptor through constant-index access chains.
+ * Every OpAccessChain uses a literal index. VariablePointers permits the
+ * resulting per-invocation pointer to select between distinct StorageBuffer
+ * blocks, avoiding non-uniform descriptor-array indexing. The index has
+ * already been clamped to [0, 255]. */
 static spv::Id build_bounded_descriptor_pointer_select(Converter::Impl &impl,
-                                                       spv::StorageClass storage,
                                                        spv::Id descriptor_array_id,
                                                        spv::Id element_type_id,
                                                        spv::Id descriptor_index)
 {
 	auto &builder = impl.builder();
-	const spv::Id pointer_type_id = builder.makePointer(storage, element_type_id);
+	const spv::Id pointer_type_id = builder.makePointer(spv::StorageClassStorageBuffer, element_type_id);
 	spv::Id pointers[256];
 	spv::Id next[256];
 
-	if (storage == spv::StorageClassStorageBuffer)
-		builder.addCapability(spv::CapabilityVariablePointersStorageBuffer);
-	else
-		builder.addCapability(spv::CapabilityVariablePointers);
+	/* VariablePointers permits selecting pointers across distinct descriptor-backed blocks. */
+	builder.addCapability(spv::CapabilityVariablePointers);
 
 	for (uint32_t i = 0; i < 256; i++)
 	{
@@ -1269,18 +1267,17 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 		if (impl.options.bounded_descriptor_heap && is_non_uniform)
 		{
 			/* HD 4000 lacks descriptor-indexing non-uniform feature bits, but
-			 * supports Vulkan 1.1 variable pointers for both SSBOs and other
-			 * storage classes. Use constant descriptor indices and select the
-			 * resulting resource pointers per invocation. */
-			if ((storage != spv::StorageClassStorageBuffer &&
-					storage != spv::StorageClassUniformConstant) ||
+			 * supports the full Vulkan 1.1 VariablePointers capability. It permits
+			 * selecting pointers across distinct StorageBuffer blocks. Opaque
+			 * UniformConstant resources still require descriptor indexing. */
+			if (storage != spv::StorageClassStorageBuffer ||
 					!reference.bindless || !instruction_offset_value)
 			{
-				LOGE("Bounded descriptor heap mode cannot lower this non-uniform resource type.\n");
+				LOGE("Bounded descriptor heap mode cannot lower this non-uniform resource type.\\n");
 				return false;
 			}
 
-			resource_id = build_bounded_descriptor_pointer_select(impl, storage, resource_id, type_id, offset_id);
+			resource_id = build_bounded_descriptor_pointer_select(impl, resource_id, type_id, offset_id);
 			is_non_uniform = false;
 		}
 
