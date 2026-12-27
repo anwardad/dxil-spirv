@@ -1176,18 +1176,6 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 
 		op->add_id(offset_id);
 
-		// Some compilers require the index to be marked as NonUniformEXT, even if it not required by Vulkan spec.
-		// Avoid SPIR-V validation error if same index is used for multiple resources.
-		if (is_non_uniform && instruction_offset_value)
-		{
-			builder.addUniqueDecoration(offset_id, spv::DecorationNonUniformEXT);
-
-			// Mark this operation as a sink candidate.
-			// We have observed some really nasty bugs in the wild where a resource is loaded from,
-			// but not actually needed before a branch. That branch will guard invalid usage.
-			op->flags |= Operation::SinkableBit;
-		}
-
 		if (!is_non_uniform && instruction_offset_value && !impl.backend.skip_non_uniform_promotion)
 		{
 			bool analyze_plausible_non_uniform =
@@ -1206,6 +1194,29 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 				// I have not been able to prove this effect for other resource types so far.
 				is_non_uniform = true;
 			}
+		}
+
+		/* NonUniformResourceIndex is a conservative promise that the index may
+		 * differ between invocations. If the value analysis proves it wave-uniform,
+		 * the decoration is unnecessary and can prevent use on legacy Vulkan
+		 * implementations which lack non-uniform descriptor indexing. */
+		if (impl.options.bounded_descriptor_heap && is_non_uniform &&
+				instruction_offset_value &&
+				value_is_statically_wave_uniform(impl, instruction_offset_value))
+		{
+			is_non_uniform = false;
+		}
+
+		// Some compilers require the index to be marked as NonUniformEXT, even if it not required by Vulkan spec.
+		// Avoid SPIR-V validation error if same index is used for multiple resources.
+		if (is_non_uniform && instruction_offset_value)
+		{
+			builder.addUniqueDecoration(offset_id, spv::DecorationNonUniformEXT);
+
+			// Mark this operation as a sink candidate.
+			// We have observed some really nasty bugs in the wild where a resource is loaded from,
+			// but not actually needed before a branch. That branch will guard invalid usage.
+			op->flags |= Operation::SinkableBit;
 		}
 
 		if (impl.options.bounded_descriptor_heap && is_non_uniform)
