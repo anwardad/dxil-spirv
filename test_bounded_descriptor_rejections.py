@@ -8,7 +8,7 @@ if len(sys.argv) != 3:
     raise SystemExit("usage: test_bounded_descriptor_rejections.py <dxc> <dxil-spirv>")
 
 dxc, converter = sys.argv[1:]
-root = os.path.join(os.path.dirname(__file__), "shaders", "bounded-descriptor")
+root = os.path.join(os.path.dirname(__file__), "shaders", "bounded-descriptor-reject")
 cases = [
     ("nonuniform-texture.hlsl", "texture"),
     ("nonuniform-sampler.hlsl", "sampler"),
