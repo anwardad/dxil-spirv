@@ -274,6 +274,16 @@ bool value_is_statically_wave_uniform(Converter::Impl &impl, const llvm::Value *
 		       value_is_statically_wave_uniform(impl, binary->getOperand(1));
 	}
 
+	else if (const auto *select = llvm::dyn_cast<llvm::SelectInst>(value))
+	{
+		/* A select is wave-uniform only when its condition and both candidate
+		 * values are wave-uniform. Checking all three operands avoids treating
+		 * a lane-varying branch condition as a uniform descriptor index. */
+		return value_is_statically_wave_uniform(impl, select->getCondition()) &&
+		       value_is_statically_wave_uniform(impl, select->getTrueValue()) &&
+		       value_is_statically_wave_uniform(impl, select->getFalseValue());
+	}
+
 	if (value_is_dx_op_instrinsic(value, DXIL::Op::AnnotateNodeHandle))
 	{
 		auto *node = llvm::cast<llvm::CallInst>(value)->getOperand(1);
