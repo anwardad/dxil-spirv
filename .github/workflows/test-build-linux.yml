@@ -29,3 +29,15 @@ jobs:
         export CXX=g++
         cmake -S . -B build-native-gcc
         cmake --build build-native-gcc -j$(nproc)
+
+    - name: Install shader test dependencies
+      run: pacman -S --needed --noconfirm clang ninja python
+
+    - name: Build pinned DXC
+      run: |
+        ./checkout_dxc.sh
+        ./build_dxc.sh Release $(nproc)
+
+    - name: Validate bounded descriptor shader
+      run: |
+        ./test_shaders.py shaders --subfolder bounded-descriptor --dxc external/dxc-build/bin/dxc --dxil-spirv build-native-gcc/dxil-spirv
