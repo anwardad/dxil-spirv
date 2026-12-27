@@ -269,6 +269,8 @@ def cross_compile_dxil(shader, args, paths, is_asm):
         hlsl_cmd += ['--meta-descriptor', '1', '4', '10', '21']
     if '.heap-robustness.' in shader:
         hlsl_cmd += ['--descriptor-heap-robustness']
+    if '.bounded.' in shader:
+        hlsl_cmd += ['--bounded-descriptor-heap']
     if '.view-instancing.' in shader:
         hlsl_cmd += ['--view-instancing']
         hlsl_cmd += ['--meta-descriptor', '2', '3', '10', '22']
