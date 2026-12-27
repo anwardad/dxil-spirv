@@ -1273,7 +1273,7 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 			if (storage != spv::StorageClassStorageBuffer ||
 					!reference.bindless || !instruction_offset_value)
 			{
-				LOGE("Bounded descriptor heap mode cannot lower this non-uniform resource type.\\n");
+				LOGE("Bounded descriptor heap mode cannot lower this non-uniform resource type.\n");
 				return false;
 			}
 
