@@ -1215,7 +1215,7 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 			 * authorize the SPIR-V capability, so keep all non-uniform descriptor
 			 * accesses on the conservative path until they are lowered to uniform
 			 * accesses (for example, by a control-flow switch). */
-			LOGE("Bounded descriptor heap mode cannot compile non-uniform indexing without a legal uniform lowering.\\n");
+			LOGE("Bounded descriptor heap mode cannot compile non-uniform indexing without a legal uniform lowering.\n");
 			return false;
 		}
 
