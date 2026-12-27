@@ -1207,6 +1207,20 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 			is_non_uniform = false;
 		}
 
+		if (impl.options.bounded_descriptor_heap && is_non_uniform)
+		{
+			/* The HD 4000 reports the native non-uniform SSBO indexing property,
+			 * but its Vulkan 1.2 feature bit is false. The property alone does not
+			 * authorize the SPIR-V capability, so keep all non-uniform descriptor
+			 * accesses on the conservative path until they are lowered to uniform
+			 * accesses (for example, by a control-flow switch).
+			 * Reject before adding NonUniformEXT decorations or sink flags, so a
+			 * failed bounded conversion never leaves partially marked operations. */
+			LOGE("Bounded descriptor heap mode cannot compile non-uniform indexing without a legal uniform lowering.\n");
+			return false;
+		}
+
+
 		// Some compilers require the index to be marked as NonUniformEXT, even if it not required by Vulkan spec.
 		// Avoid SPIR-V validation error if same index is used for multiple resources.
 		if (is_non_uniform && instruction_offset_value)
@@ -1217,17 +1231,6 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 			// We have observed some really nasty bugs in the wild where a resource is loaded from,
 			// but not actually needed before a branch. That branch will guard invalid usage.
 			op->flags |= Operation::SinkableBit;
-		}
-
-		if (impl.options.bounded_descriptor_heap && is_non_uniform)
-		{
-			/* The HD 4000 reports the native non-uniform SSBO indexing property,
-			 * but its Vulkan 1.2 feature bit is false. The property alone does not
-			 * authorize the SPIR-V capability, so keep all non-uniform descriptor
-			 * accesses on the conservative path until they are lowered to uniform
-			 * accesses (for example, by a control-flow switch). */
-			LOGE("Bounded descriptor heap mode cannot compile non-uniform indexing without a legal uniform lowering.\n");
-			return false;
 		}
 
 		if (impl.options.instruction_instrumentation.enabled &&
