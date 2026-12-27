@@ -563,7 +563,7 @@ spv::Id Converter::Impl::create_bindless_heap_variable(const BindlessInfo &info)
 					type_id = build_ssbo_runtime_array_type(*this, raw_type, 32, 2, 1, "SSBO_Offsets");
 				else
 					type_id = build_ssbo_runtime_array_type(*this, raw_type, bits, info.raw_vecsize,
-					                                        ~0u, "SSBO");
+										        options.bounded_descriptor_heap ? 256u : ~0u, "SSBO");
 				storage = spv::StorageClassStorageBuffer;
 				if (bits == 16)
 					builder().addCapability(spv::CapabilityStorageBuffer16BitAccess);
@@ -644,7 +644,7 @@ spv::Id Converter::Impl::create_bindless_heap_variable(const BindlessInfo &info)
 				unsigned bits = raw_component_type_to_bits(info.component);
 
 				type_id = build_ssbo_runtime_array_type(*this, raw_type, bits, info.raw_vecsize,
-				                                        ~0u, "SSBO");
+										        options.bounded_descriptor_heap ? 256u : ~0u, "SSBO");
 				storage = spv::StorageClassStorageBuffer;
 				if (bits == 16)
 					builder().addCapability(spv::CapabilityStorageBuffer16BitAccess);
