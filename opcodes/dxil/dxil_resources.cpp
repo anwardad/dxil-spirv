@@ -874,6 +874,22 @@ static spv::Id build_bindless_heap_offset(Converter::Impl &impl,
 		offset_id = build_descriptor_heap_robustness(impl, offset_id, type);
 	}
 
+	/* Slot 255 is reserved as a permanently initialized null descriptor.
+	 * The runtime rejects heaps larger than 255 entries in bounded mode. */
+	if (impl.options.bounded_descriptor_heap && offset_id)
+	{
+		if (!impl.glsl_std450_ext)
+			impl.glsl_std450_ext = impl.builder().import("GLSL.std.450");
+
+		auto *clamp_op = impl.allocate(spv::OpExtInst, impl.builder().makeUintType(32));
+		clamp_op->add_id(impl.glsl_std450_ext);
+		clamp_op->add_literal(GLSLstd450UMin);
+		clamp_op->add_id(offset_id);
+		clamp_op->add_id(impl.builder().makeUintConstant(255));
+		impl.add(clamp_op);
+		offset_id = clamp_op->id;
+	}
+
 	return offset_id;
 }
 
