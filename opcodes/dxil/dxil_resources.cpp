@@ -1166,6 +1166,33 @@ static spv::Id build_instrumentation_size_query(Converter::Impl &impl,
 	return 0;
 }
 
+/* Opaque image and sampler handles can only be rebuilt per descriptor slot
+ * when every consumer is a sampling intrinsic. Be deliberately conservative:
+ * do not walk through PHIs, selects, casts, stores, or helper calls, since those
+ * can hide non-sampling consumers or merge handles from different origins. */
+static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle)
+{
+	if (!handle || handle->use_empty())
+		return false;
+
+	for (const auto &use : handle->uses())
+	{
+		auto *call = llvm::dyn_cast<llvm::CallInst>(use.getUser());
+		if (!call || (use.getOperandNo() != 1 && use.getOperandNo() != 2))
+			return false;
+
+		auto *callee = call->getCalledFunction();
+		if (!callee)
+			return false;
+
+		auto name = callee->getName();
+		if (!name.startswith("dx.op.sample") && !name.startswith("dx.op.textureGather"))
+			return false;
+	}
+
+	return true;
+}
+
 static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resource_id,
                                        const Converter::Impl::ResourceReference &reference,
                                        DescriptorQATypeFlagBits descriptor_type,
@@ -1273,6 +1300,9 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 			if (storage != spv::StorageClassStorageBuffer ||
 					!reference.bindless || !instruction_offset_value)
 			{
+				if (storage == spv::StorageClassUniformConstant &&
+						resource_handle_used_only_for_sampling(instruction))
+					LOGI("Bounded descriptor handle is sampling-only.\n");
 				LOGE("Bounded descriptor heap mode cannot lower this non-uniform resource type.\n");
 				return false;
 			}
@@ -1748,6 +1778,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			meta.reference = reference;
 			meta.descriptor_index_id = descriptor_index_id;
 			meta.non_uniform = is_non_uniform;
+			meta.sampling_only = resource_handle_used_only_for_sampling(instruction);
 			meta.index_offset_id = offset_id;
 			meta.var_alias_group = std::move(raw_declarations);
 			meta.aliased = reference.aliased;
@@ -1872,6 +1903,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			meta.reference = reference;
 			meta.descriptor_index_id = descriptor_index_id;
 			meta.non_uniform = is_non_uniform;
+			meta.sampling_only = resource_handle_used_only_for_sampling(instruction);
 			meta.index_offset_id = offset_id;
 			meta.var_alias_group = std::move(raw_declarations);
 			meta.aliased = reference.aliased;
@@ -2082,6 +2114,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			meta.reference = reference;
 			meta.descriptor_index_id = descriptor_index_id;
 			meta.non_uniform = is_non_uniform;
+			meta.sampling_only = resource_handle_used_only_for_sampling(instruction);
 			meta.storage = storage;
 			meta.var_alias_group = std::move(raw_declarations);
 			meta.kind = DXIL::ResourceKind::CBuffer;
@@ -2116,9 +2149,10 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 
 		auto &meta = impl.handle_to_resource_meta[loaded_id];
 		meta = impl.handle_to_resource_meta[base_sampler_id];
-		meta.reference = reference;
-		meta.descriptor_index_id = descriptor_index_id;
-		meta.non_uniform = is_non_uniform;
+			meta.reference = reference;
+			meta.descriptor_index_id = descriptor_index_id;
+			meta.non_uniform = is_non_uniform;
+			meta.sampling_only = resource_handle_used_only_for_sampling(instruction);
 
 		if (is_non_uniform)
 		{
