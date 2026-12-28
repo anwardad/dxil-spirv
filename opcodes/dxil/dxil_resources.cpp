@@ -1355,24 +1355,29 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 
 		if (impl.options.bounded_descriptor_heap && is_non_uniform)
 		{
-			/* HD 4000 lacks descriptor-indexing non-uniform feature bits, but
-			 * supports the full Vulkan 1.1 VariablePointers capability. It permits
-			 * selecting pointers across distinct StorageBuffer blocks. Opaque
-			 * UniformConstant resources still require descriptor indexing. */
-			if (storage != spv::StorageClassStorageBuffer ||
+			/* Opaque image and sampler handles cannot be selected in SPIR-V.
+			 * For SampleLevel-only handles, retain the dynamic descriptor index
+			 * and load a harmless slot-zero placeholder. Sampling lowering will
+			 * issue constant-index samples for every slot and select the values. */
+			if (storage == spv::StorageClassUniformConstant &&
+					reference.bindless && instruction_offset_value &&
+					resource_handle_used_only_for_sampling(instruction, impl.bitcode_parser.get_module()))
+			{
+				deferred_sampling_handle = true;
+				is_non_uniform = false;
+			}
+			else if (storage != spv::StorageClassStorageBuffer ||
 					!reference.bindless || !instruction_offset_value)
 			{
-				if (storage == spv::StorageClassUniformConstant &&
-						resource_handle_used_only_for_sampling(instruction, impl.bitcode_parser.get_module()))
-					LOGI("Bounded descriptor handle is sampling-only.\n");
 				LOGE("Bounded descriptor heap mode cannot lower this non-uniform resource type.\n");
 				return false;
 			}
-
-			resource_id = build_bounded_descriptor_pointer_select(impl, resource_id, type_id, offset_id);
-			is_non_uniform = false;
+			else
+			{
+				resource_id = build_bounded_descriptor_pointer_select(impl, resource_id, type_id, offset_id);
+				is_non_uniform = false;
+			}
 		}
-
 
 		// Some compilers require the index to be marked as NonUniformEXT, even if it not required by Vulkan spec.
 		// Avoid SPIR-V validation error if same index is used for multiple resources.
@@ -1406,6 +1411,8 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 			impl.add(assert_op);
 		}
 
+		op->add_id(deferred_sampling_handle ? builder.makeUintConstant(0) : offset_id);
+
 		if (resource_id == base_resource_id)
 		{
 			impl.add(op);
@@ -1424,6 +1431,7 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 			op->add_id(resource_id);
 			impl.id_to_type[op->id] = type_id;
 			impl.add(op);
+			impl.handle_to_resource_meta[op->id].deferred_sampling_handle = deferred_sampling_handle;
 			if (is_non_uniform)
 				builder.addDecoration(op->id, spv::DecorationNonUniformEXT);
 			*value_id = op->id;
