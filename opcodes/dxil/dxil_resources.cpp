@@ -1744,6 +1744,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 
 			auto &meta = impl.handle_to_resource_meta[loaded_id];
 			meta = incoming_meta;
+			meta.reference = reference;
 			meta.non_uniform = is_non_uniform;
 			meta.index_offset_id = offset_id;
 			meta.var_alias_group = std::move(raw_declarations);
@@ -1865,6 +1866,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 
 			auto &meta = impl.handle_to_resource_meta[loaded_id];
 			meta = incoming_meta;
+			meta.reference = reference;
 			meta.non_uniform = is_non_uniform;
 			meta.index_offset_id = offset_id;
 			meta.var_alias_group = std::move(raw_declarations);
@@ -2072,6 +2074,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 
 			auto &meta = impl.handle_to_resource_meta[loaded_id];
 			meta = incoming_meta;
+			meta.reference = reference;
 			meta.non_uniform = is_non_uniform;
 			meta.storage = storage;
 			meta.var_alias_group = std::move(raw_declarations);
@@ -2106,6 +2109,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 
 		auto &meta = impl.handle_to_resource_meta[loaded_id];
 		meta = impl.handle_to_resource_meta[base_sampler_id];
+		meta.reference = reference;
 		meta.non_uniform = is_non_uniform;
 
 		if (is_non_uniform)
