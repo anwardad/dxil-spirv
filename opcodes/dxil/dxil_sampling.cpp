@@ -509,7 +509,12 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 			return false;
 		}
 
-		spv::Id descriptor_index_id = deferred_image ? meta.descriptor_index_id : sampler_meta.descriptor_index_id;
+		/* Constant-slot reloads add metadata entries and may rehash the map.
+		 * Keep stable copies instead of holding references across those inserts. */
+		auto fallback_image_meta = meta;
+		auto fallback_sampler_meta = sampler_meta;
+		spv::Id descriptor_index_id = deferred_image ?
+				fallback_image_meta.descriptor_index_id : fallback_sampler_meta.descriptor_index_id;
 		if (!descriptor_index_id)
 			return false;
 
@@ -519,10 +524,10 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 			spv::Id slot_image_id = image_id;
 			spv::Id slot_sampler_id = sampler_id;
 			if (deferred_image &&
-					!build_bounded_constant_index_resource_handle(impl, meta, descriptor_index, &slot_image_id))
+					!build_bounded_constant_index_resource_handle(impl, fallback_image_meta, descriptor_index, &slot_image_id))
 				return false;
 			if (deferred_sampler &&
-					!build_bounded_constant_index_resource_handle(impl, sampler_meta, descriptor_index, &slot_sampler_id))
+					!build_bounded_constant_index_resource_handle(impl, fallback_sampler_meta, descriptor_index, &slot_sampler_id))
 				return false;
 
 			spv::Id slot_sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, false);
@@ -568,7 +573,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		}
 
 		auto *target_type = get_composite_element_type(instruction->getType());
-		impl.fixup_load_type_typed(meta.component_type, 4, selected_sample, target_type);
+		impl.fixup_load_type_typed(fallback_image_meta.component_type, 4, selected_sample, target_type);
 		impl.rewrite_value(instruction, selected_sample);
 		return true;
 	}
