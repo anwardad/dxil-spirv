@@ -1203,7 +1203,7 @@ static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
 
 					found_use = true;
 					auto *call = llvm::dyn_cast<llvm::CallInst>(&user);
-					if (!call || (operand_index != 2 && operand_index != 3))
+					if (!call || (operand_index != 1 && operand_index != 2))
 						return false;
 
 					auto *callee = call->getCalledFunction();
