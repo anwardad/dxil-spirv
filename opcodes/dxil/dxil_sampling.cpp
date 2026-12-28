@@ -326,7 +326,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 
 	spv::Id image_id = impl.get_id_for_value(instruction->getOperand(1));
 	spv::Id sampler_id = impl.get_id_for_value(instruction->getOperand(2));
-	spv::Id combined_image_sampler_id = impl.build_sampled_image(image_id, sampler_id, comparison_sampling);
+	spv::Id combined_image_sampler_id = 0;
 	const auto &meta = impl.handle_to_resource_meta[image_id];
 
 	unsigned num_coords_full = 0, num_coords = 0;
@@ -577,6 +577,8 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		impl.rewrite_value(instruction, selected_sample);
 		return true;
 	}
+
+	combined_image_sampler_id = impl.build_sampled_image(image_id, sampler_id, comparison_sampling);
 
 	// Comparison sampling only returns a scalar, so we'll need to splat out result.
 	Operation *op = impl.allocate(spv_op, instruction, sample_type);
