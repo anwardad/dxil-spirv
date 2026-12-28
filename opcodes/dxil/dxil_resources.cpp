@@ -1732,6 +1732,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			}
 
 			auto &incoming_meta = impl.handle_to_resource_meta[resource_id];
+			spv::Id descriptor_index_id = offset_id;
 
 			spv::Id offset_buffer_id = get_offset_buffer_variable(impl, resource_type, instruction, resource_range);
 			if (offset_buffer_id)
@@ -1745,6 +1746,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			auto &meta = impl.handle_to_resource_meta[loaded_id];
 			meta = incoming_meta;
 			meta.reference = reference;
+			meta.descriptor_index_id = descriptor_index_id;
 			meta.non_uniform = is_non_uniform;
 			meta.index_offset_id = offset_id;
 			meta.var_alias_group = std::move(raw_declarations);
@@ -1854,6 +1856,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			}
 
 			auto &incoming_meta = impl.handle_to_resource_meta[resource_id];
+			spv::Id descriptor_index_id = offset_id;
 
 			spv::Id offset_buffer_id = get_offset_buffer_variable(impl, resource_type, instruction, resource_range);
 			if (offset_buffer_id)
@@ -1867,6 +1870,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			auto &meta = impl.handle_to_resource_meta[loaded_id];
 			meta = incoming_meta;
 			meta.reference = reference;
+			meta.descriptor_index_id = descriptor_index_id;
 			meta.non_uniform = is_non_uniform;
 			meta.index_offset_id = offset_id;
 			meta.var_alias_group = std::move(raw_declarations);
@@ -2075,6 +2079,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			auto &meta = impl.handle_to_resource_meta[loaded_id];
 			meta = incoming_meta;
 			meta.reference = reference;
+			meta.descriptor_index_id = descriptor_index_id;
 			meta.non_uniform = is_non_uniform;
 			meta.storage = storage;
 			meta.var_alias_group = std::move(raw_declarations);
@@ -2100,8 +2105,9 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 
 		bool is_non_uniform = false;
 		spv::Id loaded_id = 0;
+		spv::Id descriptor_index_id = 0;
 		if (!build_load_resource_handle(impl, base_sampler_id, reference, DESCRIPTOR_QA_TYPE_SAMPLER_BIT, instruction,
-		                                instruction_offset, non_uniform, is_non_uniform, nullptr, &loaded_id, nullptr, nullptr))
+		                                instruction_offset, non_uniform, is_non_uniform, nullptr, &loaded_id, &descriptor_index_id, nullptr))
 		{
 			LOGE("Failed to load Sampler resource handle.\n");
 			return false;
@@ -2110,6 +2116,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 		auto &meta = impl.handle_to_resource_meta[loaded_id];
 		meta = impl.handle_to_resource_meta[base_sampler_id];
 		meta.reference = reference;
+		meta.descriptor_index_id = descriptor_index_id;
 		meta.non_uniform = is_non_uniform;
 
 		if (is_non_uniform)
