@@ -44,6 +44,6 @@ def compile_case(temp, filename, expect_success, resource_kind):
 
 
 with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
-    compile_case(temp, "uniform-texture-sampler.hlsl", True, "texture and sampler")
+    compile_case(temp, "uniform-texture-sampler.bindless.bounded.sm66.frag", True, "texture and sampler")
     compile_case(temp, "nonuniform-texture.hlsl", False, "texture")
     compile_case(temp, "nonuniform-sampler.hlsl", False, "sampler")
