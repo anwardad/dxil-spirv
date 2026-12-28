@@ -574,6 +574,8 @@ struct Converter::Impl
 		spv::Id counter_var_id;
 		PhysicalPointerMeta physical_pointer_meta;
 		spv::Id index_offset_id;
+		/* Descriptor-array element selected when this opaque handle was loaded. */
+		spv::Id descriptor_index_id;
 		ResourceMetaInstrumentation instrumentation;
 	};
 	UnorderedMap<spv::Id, ResourceMeta> handle_to_resource_meta;
