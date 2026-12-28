@@ -1203,23 +1203,56 @@ static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
 
 					found_use = true;
 					auto *call = llvm::dyn_cast<llvm::CallInst>(&user);
-					if (!call || (operand_index != 1 && operand_index != 2))
+					if (!call)
+					{
+						LOGI("Bounded opaque handle is consumed by a non-call instruction.\\n");
 						return false;
+					}
+					if (operand_index != 1 && operand_index != 2)
+					{
+						LOGI("Bounded opaque handle appears at unexpected call operand %u.\\n", operand_index);
+						return false;
+					}
 
 					auto *callee = call->getCalledFunction();
-					if (!callee || callee->getName().find("dx.op.sample.f32") != 0)
+					if (!callee)
+					{
+						LOGI("Bounded opaque handle consumer has no direct callee.\\n");
 						return false;
+					}
+					auto name = callee->getName();
+					if (name.find("dx.op.sample.f32") != 0)
+					{
+						LOGI("Bounded opaque handle consumer is %s, not dx.op.sample.f32.\\n", name.c_str());
+						return false;
+					}
 
 					/* DXIL SampleLevel is opcode 62. The LLVM call's first
 					 * argument is the opcode; operand 0 is the callee. */
 					uint32_t opcode;
-					if (!get_constant_operand(call, 0, &opcode) || opcode != 62)
+					if (!get_constant_operand(call, 0, &opcode))
+					{
+						LOGI("Bounded sample opcode is not a constant.\\n");
 						return false;
+					}
+					if (opcode != 62)
+					{
+						LOGI("Bounded sample consumer uses DXIL opcode %u, not SampleLevel.\\n", opcode);
+						return false;
+					}
 				}
 			}
 		}
 	}
 
+	if (!found_use)
+	{
+		auto *producer = handle->getCalledFunction();
+		if (producer)
+			LOGI("No direct consumers found for bounded opaque handle producer %s.\\n", producer->getName().c_str());
+		else
+			LOGI("No direct consumers found for bounded opaque handle.\\n");
+	}
 	return found_use;
 }
 
