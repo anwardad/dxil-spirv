@@ -931,8 +931,8 @@ static spv::Id build_bindless_heap_offset(Converter::Impl &impl,
 		offset_id = build_descriptor_heap_robustness(impl, offset_id, type);
 	}
 
-	/* Slot 255 is reserved as a permanently initialized null descriptor.
-	 * The runtime rejects heaps larger than 255 entries in bounded mode. */
+	/* The bounded descriptor array has 256 usable entries (0 through 255).
+	 * Clamp the final absolute index after table and dynamic offsets are added. */
 	if (impl.options.bounded_descriptor_heap && offset_id)
 	{
 		if (!impl.glsl_std450_ext)
