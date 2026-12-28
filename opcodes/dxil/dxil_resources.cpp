@@ -2267,6 +2267,7 @@ bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
 	loaded_meta = meta;
 	loaded_meta.descriptor_index_id = builder.makeUintConstant(descriptor_index);
 	loaded_meta.non_uniform = false;
+	loaded_meta.deferred_sampling_handle = false;
 	*handle_id = load->id;
 	return true;
 }
