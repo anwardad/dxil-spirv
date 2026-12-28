@@ -11,7 +11,7 @@ dxc, converter = sys.argv[1:]
 root = os.path.join(os.path.dirname(__file__), "shaders")
 
 
-def compile_case(temp, filename, expect_success, resource_kind, success_description=None):
+def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False):
     source = os.path.join(root, "bounded-descriptor" if expect_success else "bounded-descriptor-reject", filename)
     dxil = os.path.join(temp, filename + ".dxil")
     output = os.path.join(temp, filename + ".spvasm")
@@ -37,8 +37,8 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
     else:
         expected = "Bounded descriptor heap mode cannot lower this non-uniform resource type."
         sampling_only = "Bounded descriptor handle is sampling-only."
-        if result.returncode == 0 or expected not in result.stdout or sampling_only not in result.stdout:
-            sys.stderr.write("Expected bounded-mode rejection and sampling-only classification for divergent %s access.\n" % resource_kind)
+        if result.returncode == 0 or expected not in result.stdout or (expect_sampling_only and sampling_only not in result.stdout) or (not expect_sampling_only and sampling_only in result.stdout):
+            sys.stderr.write("Unexpected bounded-mode rejection or SampleLevel classification for divergent %s access.\n" % resource_kind)
             sys.stderr.write(result.stdout)
             raise SystemExit(1)
         print("Correctly rejected divergent %s descriptor access." % resource_kind)
@@ -50,5 +50,5 @@ with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "raw-buffer-heap.ssbo.bindless.bounded.sm66.frag", True, "SSBO", "divergent SSBO pointer selection")
     compile_case(temp, "nonuniform-texture.hlsl", False, "texture")
     compile_case(temp, "nonuniform-sampler.hlsl", False, "sampler")
-    compile_case(temp, "nonuniform-texture-sample-level.hlsl", False, "SampleLevel texture")
-    compile_case(temp, "nonuniform-sampler-sample-level.hlsl", False, "SampleLevel sampler")
+    compile_case(temp, "nonuniform-texture-sample-level.hlsl", False, "SampleLevel texture", expect_sampling_only=True)
+    compile_case(temp, "nonuniform-sampler-sample-level.hlsl", False, "SampleLevel sampler", expect_sampling_only=True)
