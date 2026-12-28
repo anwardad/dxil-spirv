@@ -498,14 +498,14 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 	{
 		if (deferred_image && deferred_sampler)
 		{
-			LOGE("Bounded SampleLevel cannot lower two independently divergent opaque handles.\\n");
+			LOGE("Bounded SampleLevel cannot lower two independently divergent opaque handles.\n");
 			return false;
 		}
 		if (!impl.options.bounded_descriptor_heap || opcode != DXIL::Op::SampleLevel ||
 				comparison_sampling || sparse || grad_rewrite ||
 				!(image_ops & spv::ImageOperandsLodMask))
 		{
-			LOGE("Bounded opaque descriptor fallback currently supports non-sparse SampleLevel only.\\n");
+			LOGE("Bounded opaque descriptor fallback currently supports non-sparse SampleLevel only.\n");
 			return false;
 		}
 
