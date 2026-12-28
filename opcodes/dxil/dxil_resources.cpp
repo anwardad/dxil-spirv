@@ -1203,15 +1203,23 @@ static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
 
 					found_use = true;
 					auto *call = llvm::dyn_cast<llvm::CallInst>(&user);
-					if (!call || (operand_index != 1 && operand_index != 2))
+					if (!call)
+					{
+						LOGI("Bounded opaque handle use is not a call (operand %u).\\n", operand_index);
 						return false;
+					}
 
 					auto *callee = call->getCalledFunction();
 					if (!callee)
+					{
+						LOGI("Bounded opaque handle consumer has no direct callee (operand %u).\\n", operand_index);
 						return false;
+					}
 
 					auto name = callee->getName();
-					if (name.find("dx.op.sampleLevel") != 0)
+					LOGI("Bounded opaque handle consumer: %s, operand %u.\\n", name.c_str(), operand_index);
+					if ((operand_index != 1 && operand_index != 2) ||
+					    name.find("dx.op.sampleLevel") != 0)
 						return false;
 				}
 			}
