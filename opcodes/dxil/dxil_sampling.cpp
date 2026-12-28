@@ -327,7 +327,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 	spv::Id image_id = impl.get_id_for_value(instruction->getOperand(1));
 	spv::Id sampler_id = impl.get_id_for_value(instruction->getOperand(2));
 	spv::Id combined_image_sampler_id = 0;
-	const auto &meta = impl.handle_to_resource_meta[image_id];
+	auto meta = impl.handle_to_resource_meta[image_id];
 
 	unsigned num_coords_full = 0, num_coords = 0;
 	if (!get_image_dimensions(impl, image_id, &num_coords_full, &num_coords))
@@ -491,7 +491,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 	/* A divergent opaque descriptor handle cannot be selected in SPIR-V on
 	 * legacy Vulkan. In bounded mode, lower a supported SampleLevel operation
 	 * to constant-index samples and select the resulting texel values instead. */
-	const auto &sampler_meta = impl.handle_to_resource_meta[sampler_id];
+	auto sampler_meta = impl.handle_to_resource_meta[sampler_id];
 	bool deferred_image = meta.deferred_sampling_handle;
 	bool deferred_sampler = sampler_meta.deferred_sampling_handle;
 	if (deferred_image || deferred_sampler)
