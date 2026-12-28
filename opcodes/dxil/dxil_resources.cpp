@@ -1167,9 +1167,9 @@ static spv::Id build_instrumentation_size_query(Converter::Impl &impl,
 }
 
 /* Opaque image and sampler handles can only be rebuilt per descriptor slot
- * when every consumer is a sampling intrinsic. Be deliberately conservative:
- * do not walk through PHIs, selects, casts, stores, or helper calls, since those
- * can hide non-sampling consumers or merge handles from different origins. */
+ * when every direct consumer is a supported SampleLevel operation. Be deliberately
+ * conservative: do not walk through PHIs, selects, casts, stores, or helper calls,
+ * since those can hide non-sampling consumers or merge handles from different origins. */
 static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
                                                         const llvm::Module &module)
 {
@@ -1211,7 +1211,7 @@ static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
 						return false;
 
 					auto name = callee->getName();
-					if (name.find("dx.op.sample") != 0 && name.find("dx.op.textureGather") != 0)
+					if (name.find("dx.op.sampleLevel") != 0)
 						return false;
 				}
 			}
