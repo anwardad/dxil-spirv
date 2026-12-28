@@ -1843,8 +1843,10 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			else
 				offset_id = 0;
 
+			bool deferred_sampling_handle = impl.handle_to_resource_meta[loaded_id].deferred_sampling_handle;
 			auto &meta = impl.handle_to_resource_meta[loaded_id];
 			meta = incoming_meta;
+			meta.deferred_sampling_handle = deferred_sampling_handle;
 			meta.reference = reference;
 			meta.descriptor_index_id = descriptor_index_id;
 			meta.non_uniform = is_non_uniform;
@@ -2215,8 +2217,10 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			return false;
 		}
 
+		bool deferred_sampling_handle = impl.handle_to_resource_meta[loaded_id].deferred_sampling_handle;
 		auto &meta = impl.handle_to_resource_meta[loaded_id];
 		meta = impl.handle_to_resource_meta[base_sampler_id];
+		meta.deferred_sampling_handle = deferred_sampling_handle;
 		meta.reference = reference;
 		meta.descriptor_index_id = descriptor_index_id;
 		meta.non_uniform = is_non_uniform;
