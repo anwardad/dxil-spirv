@@ -50,3 +50,5 @@ with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "raw-buffer-heap.ssbo.bindless.bounded.sm66.frag", True, "SSBO", "divergent SSBO pointer selection")
     compile_case(temp, "nonuniform-texture.hlsl", False, "texture")
     compile_case(temp, "nonuniform-sampler.hlsl", False, "sampler")
+    compile_case(temp, "nonuniform-texture-sample-level.hlsl", False, "SampleLevel texture")
+    compile_case(temp, "nonuniform-sampler-sample-level.hlsl", False, "SampleLevel sampler")
