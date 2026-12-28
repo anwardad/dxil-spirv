@@ -11,7 +11,7 @@ dxc, converter = sys.argv[1:]
 root = os.path.join(os.path.dirname(__file__), "shaders")
 
 
-def compile_case(temp, filename, expect_success, resource_kind):
+def compile_case(temp, filename, expect_success, resource_kind, success_description=None):
     source = os.path.join(root, "bounded-descriptor" if expect_success else "bounded-descriptor-reject", filename)
     dxil = os.path.join(temp, filename + ".dxil")
     output = os.path.join(temp, filename + ".spvasm")
@@ -30,10 +30,10 @@ def compile_case(temp, filename, expect_success, resource_kind):
 
     if expect_success:
         if result.returncode != 0:
-            sys.stderr.write("Expected bounded-mode acceptance for uniform %s access.\\n" % resource_kind)
+            sys.stderr.write("Expected bounded-mode acceptance for %s access.\\n" % resource_kind)
             sys.stderr.write(result.stdout)
             raise SystemExit(1)
-        print("Correctly accepted wave-uniform %s descriptor access." % resource_kind)
+        print("Correctly accepted %s descriptor access." % (success_description or ("wave-uniform " + resource_kind)))
     else:
         expected = "Bounded descriptor heap mode cannot lower this non-uniform resource type."
         if result.returncode == 0 or expected not in result.stdout:
@@ -46,5 +46,6 @@ def compile_case(temp, filename, expect_success, resource_kind):
 with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "uniform-texture-sampler.bindless.bounded.sm66.frag", True, "texture and sampler")
     compile_case(temp, "uniform-texture-sampler-explicit-nonuniform.bindless.bounded.sm66.frag", True, "explicitly marked wave-uniform texture and sampler")
+    compile_case(temp, "raw-buffer-heap.ssbo.bindless.bounded.sm66.frag", True, "SSBO", "divergent SSBO pointer selection")
     compile_case(temp, "nonuniform-texture.hlsl", False, "texture")
     compile_case(temp, "nonuniform-sampler.hlsl", False, "sampler")
