@@ -2135,6 +2135,36 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 	return true;
 }
 
+bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
+                                                  const Converter::Impl::ResourceMeta &meta,
+                                                  uint32_t descriptor_index, spv::Id *handle_id)
+{
+	if (!impl.options.bounded_descriptor_heap || !meta.reference.bindless ||
+	    meta.storage != spv::StorageClassUniformConstant || !meta.reference.var_id ||
+	    descriptor_index >= 256 || !handle_id)
+		return false;
+
+	auto &builder = impl.builder();
+	spv::Id base_type_id = builder.getDerefTypeId(meta.reference.var_id);
+	spv::Id element_type_id = builder.getContainedTypeId(base_type_id);
+	auto *access = impl.allocate(spv::OpAccessChain,
+	                             builder.makePointer(meta.storage, element_type_id));
+	access->add_id(meta.reference.var_id);
+	access->add_id(builder.makeUintConstant(descriptor_index));
+	impl.add(access);
+
+	auto *load = impl.allocate(spv::OpLoad, element_type_id);
+	load->add_id(access->id);
+	impl.add(load);
+
+	auto &loaded_meta = impl.handle_to_resource_meta[load->id];
+	loaded_meta = meta;
+	loaded_meta.descriptor_index_id = builder.makeUintConstant(descriptor_index);
+	loaded_meta.non_uniform = false;
+	*handle_id = load->id;
+	return true;
+}
+
 static bool resource_handle_needs_sink(Converter::Impl &impl, const llvm::CallInst *instruction)
 {
 	return impl.options.descriptor_qa_enabled &&
