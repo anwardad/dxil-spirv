@@ -30,14 +30,14 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
 
     if expect_success:
         if result.returncode != 0:
-            sys.stderr.write("Expected bounded-mode acceptance for %s access.\\n" % resource_kind)
+            sys.stderr.write("Expected bounded-mode acceptance for %s access.\n" % resource_kind)
             sys.stderr.write(result.stdout)
             raise SystemExit(1)
         print("Correctly accepted %s descriptor access." % (success_description or ("wave-uniform " + resource_kind)))
     else:
         expected = "Bounded descriptor heap mode cannot lower this non-uniform resource type."
         if result.returncode == 0 or expected not in result.stdout:
-            sys.stderr.write("Expected bounded-mode rejection for divergent %s access.\\n" % resource_kind)
+            sys.stderr.write("Expected bounded-mode rejection for divergent %s access.\n" % resource_kind)
             sys.stderr.write(result.stdout)
             raise SystemExit(1)
         print("Correctly rejected divergent %s descriptor access." % resource_kind)
