@@ -1170,27 +1170,55 @@ static spv::Id build_instrumentation_size_query(Converter::Impl &impl,
  * when every consumer is a sampling intrinsic. Be deliberately conservative:
  * do not walk through PHIs, selects, casts, stores, or helper calls, since those
  * can hide non-sampling consumers or merge handles from different origins. */
-static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle)
+static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
+                                                        const llvm::Module &module)
 {
-	if (!handle || handle->use_empty())
+	if (!handle)
 		return false;
 
-	for (const auto &use : handle->uses())
+	bool found_use = false;
+
+	/* LLVMBC intentionally implements only a small LLVM API subset and does
+	 * not maintain Value use-lists. Scan the module instead so this analysis
+	 * behaves identically with LLVMBC and the native LLVM backend. */
+#ifdef HAVE_LLVMBC
+	for (auto *function : module)
+#else
+	for (const auto &function_ref : module)
+#endif
 	{
-		auto *call = llvm::dyn_cast<llvm::CallInst>(use.getUser());
-		if (!call || (use.getOperandNo() != 1 && use.getOperandNo() != 2))
-			return false;
+#ifdef HAVE_LLVMBC
+		const llvm::Function *function_ptr = function;
+#else
+		const llvm::Function *function_ptr = &function_ref;
+#endif
+		for (const auto &block : *function_ptr)
+		{
+			for (const auto &user : block)
+			{
+				for (unsigned operand_index = 0; operand_index < user.getNumOperands(); operand_index++)
+				{
+					if (user.getOperand(operand_index) != handle)
+						continue;
 
-		auto *callee = call->getCalledFunction();
-		if (!callee)
-			return false;
+					found_use = true;
+					auto *call = llvm::dyn_cast<llvm::CallInst>(&user);
+					if (!call || (operand_index != 1 && operand_index != 2))
+						return false;
 
-		auto name = callee->getName();
-		if (!name.startswith("dx.op.sample") && !name.startswith("dx.op.textureGather"))
-			return false;
+					auto *callee = call->getCalledFunction();
+					if (!callee)
+						return false;
+
+					auto name = callee->getName();
+					if (!name.startswith("dx.op.sample") && !name.startswith("dx.op.textureGather"))
+						return false;
+				}
+			}
+		}
 	}
 
-	return true;
+	return found_use;
 }
 
 static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resource_id,
@@ -1301,7 +1329,7 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 					!reference.bindless || !instruction_offset_value)
 			{
 				if (storage == spv::StorageClassUniformConstant &&
-						resource_handle_used_only_for_sampling(instruction))
+						resource_handle_used_only_for_sampling(instruction, impl.bitcode_parser.get_module()))
 					LOGI("Bounded descriptor handle is sampling-only.\n");
 				LOGE("Bounded descriptor heap mode cannot lower this non-uniform resource type.\n");
 				return false;
