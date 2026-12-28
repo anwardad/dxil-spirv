@@ -566,6 +566,9 @@ struct Converter::Impl
 		bool non_uniform;
 		/* True only when every direct LLVM use is a DXIL sampling operation. */
 		bool sampling_only;
+		/* The original divergent handle is replaced by a slot-zero placeholder;
+		 * sampling lowering reloads each descriptor slot with a constant index. */
+		bool deferred_sampling_handle;
 		bool rov;
 		bool force_scalar_alignment;
 		ReferenceVkMemoryModel vkmm;
