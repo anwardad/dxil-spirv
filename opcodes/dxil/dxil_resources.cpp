@@ -1203,23 +1203,17 @@ static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
 
 					found_use = true;
 					auto *call = llvm::dyn_cast<llvm::CallInst>(&user);
-					if (!call)
-					{
-						LOGI("Bounded opaque handle use is not a call (operand %u).\\n", operand_index);
+					if (!call || (operand_index != 2 && operand_index != 3))
 						return false;
-					}
 
 					auto *callee = call->getCalledFunction();
-					if (!callee)
-					{
-						LOGI("Bounded opaque handle consumer has no direct callee (operand %u).\\n", operand_index);
+					if (!callee || callee->getName().find("dx.op.sample.f32") != 0)
 						return false;
-					}
 
-					auto name = callee->getName();
-					LOGI("Bounded opaque handle consumer: %s, operand %u.\\n", name.c_str(), operand_index);
-					if ((operand_index != 1 && operand_index != 2) ||
-					    name.find("dx.op.sampleLevel") != 0)
+					/* DXIL SampleLevel is opcode 62. The LLVM call's first
+					 * argument is the opcode; operand 0 is the callee. */
+					uint32_t opcode;
+					if (!get_constant_operand(call, 0, &opcode) || opcode != 62)
 						return false;
 				}
 			}
