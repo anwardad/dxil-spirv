@@ -564,6 +564,8 @@ struct Converter::Impl
 		Vector<RawDeclarationVariable> var_alias_group;
 		bool aliased;
 		bool non_uniform;
+		/* True only when every direct LLVM use is a DXIL sampling operation. */
+		bool sampling_only;
 		bool rov;
 		bool force_scalar_alignment;
 		ReferenceVkMemoryModel vkmm;
