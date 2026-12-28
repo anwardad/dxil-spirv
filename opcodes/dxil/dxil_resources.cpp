@@ -1322,8 +1322,6 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 				*bindless_offset_id = 0;
 		}
 
-		op->add_id(offset_id);
-
 		if (!is_non_uniform && instruction_offset_value && !impl.backend.skip_non_uniform_promotion)
 		{
 			bool analyze_plausible_non_uniform =
