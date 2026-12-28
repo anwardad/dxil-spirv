@@ -32,6 +32,14 @@
 
 namespace dxil_spv
 {
+bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
+                                                  const Converter::Impl::ResourceMeta &meta,
+                                                  uint32_t descriptor_index, spv::Id *handle_id);
+}
+
+
+namespace dxil_spv
+{
 bool get_image_dimensions_query_size(Converter::Impl &impl, spv::Builder &builder, spv::Id image_id,
                                      uint32_t *num_coords)
 {
