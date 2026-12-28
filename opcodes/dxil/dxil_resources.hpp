@@ -78,11 +78,6 @@ bool get_annotate_handle_meta(Converter::Impl &impl, const llvm::CallInst *instr
 
 bool resource_handle_is_uniform_readonly_descriptor(Converter::Impl &impl, const llvm::Value *value);
 
-/* Reload a bindless opaque resource from a compile-time descriptor slot. */
-bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
-                                                  const Converter::Impl::ResourceMeta &meta,
-                                                  uint32_t descriptor_index, spv::Id *handle_id);
-
 bool type_is_composite_return_value(llvm::Type *type);
 llvm::Type *get_composite_element_type(llvm::Type *type);
 unsigned get_composite_element_count(llvm::Type *type);
