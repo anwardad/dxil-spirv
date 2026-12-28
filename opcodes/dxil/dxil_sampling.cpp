@@ -488,6 +488,91 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 	if (grad_rewrite)
 		build_gradient(impl, coord, num_coords, grad_x, grad_y, bias_level_argument, image_ops);
 
+	/* A divergent opaque descriptor handle cannot be selected in SPIR-V on
+	 * legacy Vulkan. In bounded mode, lower a supported SampleLevel operation
+	 * to constant-index samples and select the resulting texel values instead. */
+	const auto &sampler_meta = impl.handle_to_resource_meta[sampler_id];
+	bool deferred_image = meta.deferred_sampling_handle;
+	bool deferred_sampler = sampler_meta.deferred_sampling_handle;
+	if (deferred_image || deferred_sampler)
+	{
+		if (deferred_image && deferred_sampler)
+		{
+			LOGE("Bounded SampleLevel cannot lower two independently divergent opaque handles.\\n");
+			return false;
+		}
+		if (!impl.options.bounded_descriptor_heap || opcode != DXIL::Op::SampleLevel ||
+				comparison_sampling || sparse || grad_rewrite ||
+				!(image_ops & spv::ImageOperandsLodMask))
+		{
+			LOGE("Bounded opaque descriptor fallback currently supports non-sparse SampleLevel only.\\n");
+			return false;
+		}
+
+		spv::Id descriptor_index_id = deferred_image ? meta.descriptor_index_id : sampler_meta.descriptor_index_id;
+		if (!descriptor_index_id)
+			return false;
+
+		spv::Id selected_sample = 0;
+		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		{
+			spv::Id slot_image_id = image_id;
+			spv::Id slot_sampler_id = sampler_id;
+			if (deferred_image &&
+					!build_bounded_constant_index_resource_handle(impl, meta, descriptor_index, &slot_image_id))
+				return false;
+			if (deferred_sampler &&
+					!build_bounded_constant_index_resource_handle(impl, sampler_meta, descriptor_index, &slot_sampler_id))
+				return false;
+
+			spv::Id slot_sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, false);
+			Operation *slot_sample = impl.allocate(spv_op, instruction, sample_type);
+			impl.decorate_relaxed_precision(get_composite_element_type(instruction->getType()), slot_sample->id, true);
+			slot_sample->add_id(slot_sampled_image);
+			slot_sample->add_id(impl.build_vector(builder.makeFloatType(32), coord, num_coords_full));
+			slot_sample->add_literal(image_ops);
+			if (image_ops & (spv::ImageOperandsBiasMask | spv::ImageOperandsLodMask))
+				slot_sample->add_id(bias_level_argument);
+			if (image_ops & spv::ImageOperandsGradMask)
+			{
+				slot_sample->add_id(grad_x);
+				slot_sample->add_id(grad_y);
+			}
+			if (image_ops & (spv::ImageOperandsConstOffsetMask | spv::ImageOperandsOffsetMask))
+			{
+				spv::Id offset_vec = build_texel_offset_vector(impl, offsets, num_coords, image_ops, false);
+				slot_sample->add_id(offset_vec);
+			}
+			if (image_ops & spv::ImageOperandsMinLodMask)
+				slot_sample->add_id(min_lod_argument);
+			impl.add(slot_sample);
+
+			if (descriptor_index == 0)
+			{
+				selected_sample = slot_sample->id;
+			}
+			else
+			{
+				Operation *matches_slot = impl.allocate(spv::OpIEqual, builder.makeBoolType());
+				matches_slot->add_id(descriptor_index_id);
+				matches_slot->add_id(builder.makeUintConstant(descriptor_index));
+				impl.add(matches_slot);
+
+				Operation *select_sample = impl.allocate(spv::OpSelect, sample_type);
+				select_sample->add_id(matches_slot->id);
+				select_sample->add_id(slot_sample->id);
+				select_sample->add_id(selected_sample);
+				impl.add(select_sample);
+				selected_sample = select_sample->id;
+			}
+		}
+
+		auto *target_type = get_composite_element_type(instruction->getType());
+		impl.fixup_load_type_typed(meta.component_type, 4, selected_sample, target_type);
+		impl.rewrite_value(instruction, selected_sample);
+		return true;
+	}
+
 	// Comparison sampling only returns a scalar, so we'll need to splat out result.
 	Operation *op = impl.allocate(spv_op, instruction, sample_type);
 
