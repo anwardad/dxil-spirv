@@ -1211,7 +1211,7 @@ static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
 						return false;
 
 					auto name = callee->getName();
-					if (!name.startswith("dx.op.sample") && !name.startswith("dx.op.textureGather"))
+					if (name.find("dx.op.sample") != 0 && name.find("dx.op.textureGather") != 0)
 						return false;
 				}
 			}
@@ -2140,7 +2140,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			meta.reference = reference;
 			meta.descriptor_index_id = descriptor_index_id;
 			meta.non_uniform = is_non_uniform;
-			meta.sampling_only = resource_handle_used_only_for_sampling(instruction);
+			meta.sampling_only = resource_handle_used_only_for_sampling(instruction, impl.bitcode_parser.get_module());
 			meta.storage = storage;
 			meta.var_alias_group = std::move(raw_declarations);
 			meta.kind = DXIL::ResourceKind::CBuffer;
