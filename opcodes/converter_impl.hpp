@@ -550,6 +550,11 @@ struct Converter::Impl
 
 	struct ResourceMeta
 	{
+		/* Preserve the descriptor origin for later operations which consume
+		 * opaque handles (notably sampling). Bounded mode cannot select opaque
+		 * UniformConstant handles, so those operations may need to rebuild
+		 * constant-index accesses before loading the handle. */
+		ResourceReference reference;
 		DXIL::ResourceKind kind;
 		DXIL::ComponentType component_type;
 		unsigned raw_component_vecsize;
