@@ -1271,6 +1271,7 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 	spv::Id type_id = builder.getDerefTypeId(resource_id);
 
 	auto storage = get_resource_storage_class(impl, base_resource_id);
+	bool deferred_sampling_handle = false;
 	is_non_uniform = false;
 
 	// If we index based on SBT, we must assume non-uniform, even for resources
