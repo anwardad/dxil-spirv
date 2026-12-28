@@ -1221,9 +1221,9 @@ static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
 						return false;
 					}
 					auto name = callee->getName();
-					if (name.find("dx.op.sample.f32") != 0)
+					if (name.find("dx.op.sampleLevel.f32") != 0)
 					{
-						LOGI("Bounded opaque handle consumer is %s, not dx.op.sample.f32.\\n", name.c_str());
+						LOGI("Bounded opaque handle consumer is %s, not dx.op.sampleLevel.f32.\\n", name.c_str());
 						return false;
 					}
 
