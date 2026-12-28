@@ -2150,6 +2150,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 		meta.reference = reference;
 		meta.descriptor_index_id = descriptor_index_id;
 		meta.non_uniform = is_non_uniform;
+		meta.sampling_only = resource_handle_used_only_for_sampling(instruction);
 
 		if (is_non_uniform)
 		{
