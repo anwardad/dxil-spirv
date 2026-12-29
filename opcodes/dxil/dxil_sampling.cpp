@@ -1450,7 +1450,7 @@ bool emit_texture_load_instruction(Converter::Impl &impl, const llvm::CallInst *
 	{
 		if (!impl.options.bounded_descriptor_heap || sparse || num_coords == 0)
 		{
-			LOGE("Bounded TextureLoad fallback does not support sparse or input-attachment loads.\\n");
+			LOGE("Bounded TextureLoad fallback does not support sparse or input-attachment loads.\n");
 			return false;
 		}
 
@@ -1458,7 +1458,7 @@ bool emit_texture_load_instruction(Converter::Impl &impl, const llvm::CallInst *
 		spv::Id descriptor_index_id = fallback_meta.descriptor_index_id;
 		if (!descriptor_index_id)
 		{
-			LOGE("Bounded TextureLoad fallback is missing its descriptor index.\\n");
+			LOGE("Bounded TextureLoad fallback is missing its descriptor index.\n");
 			return false;
 		}
 
