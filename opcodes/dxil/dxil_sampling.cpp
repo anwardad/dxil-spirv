@@ -93,12 +93,17 @@ static bool begin_bounded_sampling_dispatch(Converter::Impl &impl, spv::Id descr
 		case_node->ir.terminator.direct_block = merge_node;
 		case_node->add_branch(merge_node);
 
-		Terminator::Case switch_case = {};
-		switch_case.node = case_node;
-		switch_case.value = descriptor_index;
-		switch_case.global_order = descriptor_index;
-		dispatch_node->ir.terminator.cases.push_back(switch_case);
-		dispatch_node->add_branch(case_node);
+		/* Slot zero is the default target, so do not emit a duplicate
+		 * literal case for zero. This also avoids duplicate CFG predecessor edges. */
+		if (descriptor_index != 0)
+		{
+			Terminator::Case switch_case = {};
+			switch_case.node = case_node;
+			switch_case.value = descriptor_index;
+			switch_case.global_order = descriptor_index;
+			dispatch_node->ir.terminator.cases.push_back(switch_case);
+			dispatch_node->add_branch(case_node);
+		}
 	}
 
 	impl.current_cfg_node = merge_node;
