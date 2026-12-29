@@ -1018,7 +1018,10 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 			impl.rewrite_value(instruction, splat_op->id);
 		}
 		else
+		{
 			impl.fixup_load_type_typed(meta.component_type, 4, selected_sample, get_composite_element_type(instruction->getType()));
+			impl.rewrite_value(instruction, selected_sample);
+		}
 		return true;
 	}
 
