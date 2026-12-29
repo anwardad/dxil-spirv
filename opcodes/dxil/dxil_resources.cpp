@@ -2250,9 +2250,12 @@ bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
 
 	auto &builder = impl.builder();
 	spv::Id base_type_id = builder.getDerefTypeId(meta.reference.var_id);
+	LOGI("Bounded constant-index reload base type=%u.\\n", base_type_id);
 	spv::Id element_type_id = builder.getContainedTypeId(base_type_id);
+	LOGI("Bounded constant-index reload element type=%u.\\n", element_type_id);
 	auto *access = impl.allocate(spv::OpAccessChain,
 	                             builder.makePointer(meta.storage, element_type_id));
+	LOGI("Bounded constant-index reload access chain allocated.\\n");
 	access->add_id(meta.reference.var_id);
 	access->add_id(builder.makeUintConstant(descriptor_index));
 	impl.add(access);
