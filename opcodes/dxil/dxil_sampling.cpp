@@ -50,7 +50,7 @@ static bool begin_bounded_sampling_dispatch(Converter::Impl &impl, spv::Id descr
 {
 	if (!impl.current_node_pool || !impl.current_cfg_node || !impl.current_block || !descriptor_index_id)
 	{
-		LOGE("Bounded sampling dispatch cannot access the active CFG node pool.\\n");
+		LOGE("Bounded sampling dispatch cannot access the active CFG node pool.\n");
 		return false;
 	}
 
@@ -1055,9 +1055,8 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 	else
 		sample_type = texel_type;
 
-	/* Lower divergent opaque handles before combining them. Legacy Vulkan
-	 * cannot select an opaque image/sampler value, so sample each constant
-	 * descriptor slot and select the numeric result instead. */
+	/* Lower explicit-gradient divergent handles before combining them.
+	 * Opaque image/sampler values cannot be selected on legacy Vulkan. */
 	auto sampler_meta = impl.handle_to_resource_meta[sampler_id];
 	bool deferred_image = meta.deferred_sampling_handle;
 	bool deferred_sampler = sampler_meta.deferred_sampling_handle;
@@ -1065,12 +1064,12 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 	{
 		if (!impl.options.bounded_descriptor_heap || sparse)
 		{
-			LOGE("Bounded SampleGrad fallback does not support sparse sampling.\\n");
+			LOGE("Bounded SampleGrad fallback does not support sparse sampling.\n");
 			return false;
 		}
 		if (deferred_image && deferred_sampler)
 		{
-			LOGE("Bounded SampleGrad fallback cannot lower two independently divergent opaque handles.\\n");
+			LOGE("Bounded SampleGrad fallback cannot lower two independently divergent opaque handles.\n");
 			return false;
 		}
 		auto fallback_image_meta = meta;
