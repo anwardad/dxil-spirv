@@ -730,6 +730,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		return true;
 	}
 
+	combined_image_sampler_id = impl.build_sampled_image(image_id, sampler_id, comparison_sampling);
 	Operation *op = impl.allocate(spv_op, instruction, sample_type);
 
 	if (!sparse)
@@ -951,7 +952,7 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 	auto &builder = impl.builder();
 	spv::Id image_id = impl.get_id_for_value(instruction->getOperand(1));
 	spv::Id sampler_id = impl.get_id_for_value(instruction->getOperand(2));
-	spv::Id combined_image_sampler_id = impl.build_sampled_image(image_id, sampler_id, comparison_sampling);
+	spv::Id combined_image_sampler_id = 0;
 	const auto &meta = impl.handle_to_resource_meta[image_id];
 
 	unsigned num_coords_full = 0, num_coords = 0;
