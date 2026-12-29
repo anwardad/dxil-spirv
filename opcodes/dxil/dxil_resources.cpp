@@ -2239,7 +2239,14 @@ bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
 	if (!impl.options.bounded_descriptor_heap || !meta.reference.bindless ||
 	    meta.storage != spv::StorageClassUniformConstant || !meta.reference.var_id ||
 	    descriptor_index >= 256 || !handle_id)
+	{
+		LOGE("Bounded constant-index reload precondition failed: bounded=%u bindless=%u storage=%u var=%u slot=%u out=%u.\\n",
+		     impl.options.bounded_descriptor_heap, meta.reference.bindless,
+		     unsigned(meta.storage), meta.reference.var_id, descriptor_index, handle_id == nullptr);
 		return false;
+	}
+	LOGI("Bounded constant-index reload slot=%u var=%u storage=%u.\\n",
+	     descriptor_index, meta.reference.var_id, unsigned(meta.storage));
 
 	auto &builder = impl.builder();
 	spv::Id base_type_id = builder.getDerefTypeId(meta.reference.var_id);
