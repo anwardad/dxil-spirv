@@ -1236,7 +1236,8 @@ static bool resource_handle_used_only_for_supported_ops(const llvm::CallInst *ha
 							opcode_value == 224 || opcode_value == 254 || opcode_value == 255;
 					bool supported_texture_load = opcode_value == 66 && operand_index == 1;
 					bool supported_texture_store = opcode_value == 67 && operand_index == 1;
-					if (!supported_sampling && !supported_texture_load && !supported_texture_store)
+					bool supported_get_dimensions = opcode_value == 72 && operand_index == 1;
+					if (!supported_sampling && !supported_texture_load && !supported_texture_store && !supported_get_dimensions)
 						return false;
 				}
 			}
