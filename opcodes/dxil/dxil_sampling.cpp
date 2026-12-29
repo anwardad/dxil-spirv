@@ -1582,6 +1582,156 @@ bool emit_get_dimensions_instruction(Converter::Impl &impl, const llvm::CallInst
 	bool has_samples = false;
 	bool has_lod = false;
 
+	/* GetDimensions queries return numeric values, so divergent descriptor
+	 * handles can be handled by querying each constant slot and merging the
+	 * result. Keep query execution in a switch to avoid non-uniform opaque image
+	 * indexing on legacy Vulkan. */
+	if (meta.deferred_sampling_handle)
+	{
+		if (!impl.options.bounded_descriptor_heap || !meta.descriptor_index_id ||
+				meta.storage != spv::StorageClassUniformConstant)
+		{
+			LOGE("Bounded GetDimensions fallback is missing a supported descriptor index.\\n");
+			return false;
+		}
+
+		auto fallback_meta = meta;
+		bool is_uav = builder.isStorageImageType(image_type_id);
+		has_samples = builder.isMultisampledImageType(image_type_id);
+		has_lod = !is_uav && builder.getTypeDimensionality(image_type_id) != spv::DimBuffer && !has_samples;
+		if (!get_image_dimensions_query_size(impl, builder, image_id, &num_coords))
+			return false;
+		if (num_coords == 0)
+			return false;
+
+		bool query_dimensions = (access_meta.access_mask & 7) != 0;
+		bool query_auxiliary = (access_meta.access_mask & (1u << 3)) != 0;
+		spv::Id lod_id = 0;
+		bool check_lod_range = false;
+		if (has_lod)
+		{
+			auto *lod_operand = instruction->getOperand(2);
+			if (llvm::isa<llvm::UndefValue>(lod_operand))
+				lod_id = builder.makeIntConstant(0);
+			else
+			{
+				lod_id = impl.get_id_for_value(lod_operand);
+				check_lod_range = !llvm::isa<llvm::ConstantInt>(lod_operand) ||
+						llvm::cast<llvm::ConstantInt>(lod_operand)->getUniqueInteger().getZExtValue() != 0;
+			}
+		}
+
+		spv::Id dim_type_id = builder.makeUintType(32);
+		if (num_coords > 1)
+			dim_type_id = builder.makeVectorType(dim_type_id, num_coords);
+		spv::Id result_type_id = query_dimensions ? dim_type_id : builder.makeUintType(32);
+		if (query_dimensions && query_auxiliary)
+			result_type_id = builder.makeVectorType(builder.makeUintType(32), 4);
+
+		Vector<CFGNode *> case_nodes;
+		CFGNode *merge_node = nullptr;
+		if (!begin_bounded_sampling_dispatch(impl, fallback_meta.descriptor_index_id, case_nodes, merge_node))
+			return false;
+
+		PHI result_phi = {};
+		result_phi.id = impl.get_id_for_value(instruction);
+		result_phi.type_id = result_type_id;
+		result_phi.incoming.reserve(256);
+
+		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		{
+			CFGNode *case_node = case_nodes[descriptor_index];
+			impl.current_cfg_node = case_node;
+			impl.current_block = &case_node->ir.operations;
+
+			spv::Id slot_image_id = image_id;
+			if (!build_bounded_constant_index_resource_handle(impl, fallback_meta, descriptor_index, &slot_image_id))
+				return false;
+
+			spv::Id dimensions_id = 0;
+			spv::Id levels_or_samples_id = 0;
+			if (query_dimensions)
+			{
+				Operation *query = impl.allocate(has_lod ? spv::OpImageQuerySizeLod : spv::OpImageQuerySize, dim_type_id);
+				query->add_id(slot_image_id);
+				if (has_lod)
+					query->add_id(lod_id);
+				impl.add(query);
+				dimensions_id = query->id;
+			}
+
+			bool need_levels = has_lod && (check_lod_range || query_auxiliary);
+			if (need_levels)
+			{
+				Operation *levels = impl.allocate(spv::OpImageQueryLevels, builder.makeUintType(32));
+				levels->add_id(slot_image_id);
+				impl.add(levels);
+				levels_or_samples_id = levels->id;
+
+				if (query_dimensions && check_lod_range)
+				{
+					Operation *cmp = impl.allocate(spv::OpULessThan, builder.makeBoolType());
+					cmp->add_ids({ lod_id, levels->id });
+					impl.add(cmp);
+
+					spv::Id condition_id = cmp->id;
+					if (num_coords > 1)
+					{
+						spv::Id conditions[3] = { cmp->id, cmp->id, cmp->id };
+						condition_id = impl.build_vector(builder.makeBoolType(), conditions, num_coords);
+					}
+
+					Operation *select = impl.allocate(spv::OpSelect, dim_type_id);
+					select->add_ids({ condition_id, dimensions_id, builder.makeNullConstant(dim_type_id) });
+					impl.add(select);
+					dimensions_id = select->id;
+				}
+			}
+			else if (query_auxiliary && has_samples)
+			{
+				Operation *samples = impl.allocate(spv::OpImageQuerySamples, builder.makeUintType(32));
+				samples->add_id(slot_image_id);
+				impl.add(samples);
+				levels_or_samples_id = samples->id;
+			}
+
+			spv::Id case_result_id = dimensions_id;
+			if (query_dimensions && query_auxiliary)
+			{
+				Operation *composite = impl.allocate(spv::OpCompositeConstruct, result_type_id);
+				composite->add_id(dimensions_id);
+				for (uint32_t i = num_coords; i < 3; i++)
+					composite->add_id(builder.createUndefinedConstant(builder.makeUintType(32)));
+				composite->add_id(levels_or_samples_id);
+				impl.add(composite);
+				case_result_id = composite->id;
+			}
+			else if (!query_dimensions)
+				case_result_id = levels_or_samples_id;
+
+			IncomingValue incoming = {};
+			incoming.block = case_node;
+			incoming.id = case_result_id;
+			result_phi.incoming.push_back(incoming);
+		}
+
+		merge_node->ir.phi.push_back(std::move(result_phi));
+		impl.current_cfg_node = merge_node;
+		impl.current_block = &merge_node->ir.operations;
+
+		if (!query_auxiliary && query_dimensions && num_coords == 1)
+			access_meta.forced_composite = false;
+		else if (!query_dimensions)
+		{
+			access_meta.forced_composite = false;
+			access_meta.access_mask = 1;
+			access_meta.components = 1;
+		}
+
+		builder.addCapability(spv::CapabilityImageQuery);
+		return true;
+	}
+
 	if (meta.storage == spv::StorageClassPhysicalStorageBuffer)
 	{
 		// Undefined what happens, but we must not crash.
