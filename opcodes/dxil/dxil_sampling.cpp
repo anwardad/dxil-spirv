@@ -365,6 +365,8 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		image_ops |= spv::ImageOperandsLodMask;
 	else if (opcode == DXIL::Op::SampleBias || opcode == DXIL::Op::SampleCmpBias)
 		image_ops |= spv::ImageOperandsBiasMask;
+	else if (opcode == DXIL::Op::SampleGrad)
+		image_ops |= spv::ImageOperandsGradMask;
 
 	spv::Id offsets[3] = {};
 	if (!get_texel_offsets(impl, instruction, image_ops, 7, num_coords, offsets, false))
@@ -424,6 +426,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 	switch (opcode)
 	{
 	case DXIL::Op::SampleLevel:
+	case DXIL::Op::SampleGrad:
 		spv_op = sparse ? spv::OpImageSparseSampleExplicitLod : spv::OpImageSampleExplicitLod;
 		break;
 
@@ -449,6 +452,18 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 	auto effective_component_type = Converter::Impl::get_effective_typed_resource_type(meta.component_type);
 	spv::Id texel_type = impl.get_type_id(effective_component_type, 1, comparison_sampling ? 1 : 4);
 	spv::Id grad_x = 0, grad_y = 0;
+	if (opcode == DXIL::Op::SampleGrad)
+	{
+		spv::Id grad_x_components[3] = {};
+		spv::Id grad_y_components[3] = {};
+		for (unsigned i = 0; i < num_coords; i++)
+		{
+			grad_x_components[i] = impl.get_id_for_value(instruction->getOperand(10 + i));
+			grad_y_components[i] = impl.get_id_for_value(instruction->getOperand(13 + i));
+		}
+		grad_x = impl.build_vector(builder.makeFloatType(32), grad_x_components, num_coords);
+		grad_y = impl.build_vector(builder.makeFloatType(32), grad_y_components, num_coords);
+	}
 	spv::Id sample_type;
 
 	if (sparse)
@@ -502,10 +517,11 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 			return false;
 		}
 		if (!impl.options.bounded_descriptor_heap ||
-				(opcode != DXIL::Op::Sample && opcode != DXIL::Op::SampleBias && opcode != DXIL::Op::SampleLevel) ||
+				(opcode != DXIL::Op::Sample && opcode != DXIL::Op::SampleBias &&
+				 opcode != DXIL::Op::SampleLevel && opcode != DXIL::Op::SampleGrad) ||
 				comparison_sampling || sparse || grad_rewrite)
 		{
-			LOGE("Bounded opaque descriptor fallback currently supports non-sparse Sample, SampleBias, and SampleLevel only.\n");
+			LOGE("Bounded opaque descriptor fallback currently supports non-sparse Sample, SampleBias, SampleLevel, and SampleGrad only.\n");
 			return false;
 		}
 
