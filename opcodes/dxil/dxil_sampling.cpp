@@ -1606,6 +1606,13 @@ bool emit_get_dimensions_instruction(Converter::Impl &impl, const llvm::CallInst
 
 		bool query_dimensions = (access_meta.access_mask & 7) != 0;
 		bool query_auxiliary = (access_meta.access_mask & (1u << 3)) != 0;
+		if (!query_dimensions && !query_auxiliary)
+			return true;
+		if (query_auxiliary && !has_lod && !has_samples)
+		{
+			LOGE("Bounded GetDimensions fallback cannot query levels or samples for this image type.\\n");
+			return false;
+		}
 		spv::Id lod_id = 0;
 		bool check_lod_range = false;
 		if (has_lod)
