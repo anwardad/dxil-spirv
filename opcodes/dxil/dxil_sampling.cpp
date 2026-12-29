@@ -1081,6 +1081,7 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 			return false;
 
 		spv::Id dref_id = comparison_sampling ? impl.get_id_for_value(instruction->getOperand(10)) : 0;
+		auto *target_type = get_composite_element_type(instruction->getType());
 		if (!bias_id)
 		{
 			/* Explicit-gradient sampling is valid in divergent control flow. */
