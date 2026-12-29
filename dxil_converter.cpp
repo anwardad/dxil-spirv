@@ -8831,26 +8831,28 @@ CFGNode *Converter::Impl::convert_function(const Vector<llvm::BasicBlock *> &vis
 		}
 
 #ifdef HAVE_LLVMBC
-		// Forward structured control flow.
+		// Structured merge information belongs to the original LLVM header,
+		// even when instruction lowering split its operations into helper blocks.
+		CFGNode *header_node = meta->node;
 		if (bb->get_merge() == llvm::BasicBlock::Merge::Selection)
 		{
-			node->ir.merge_info.merge_type = MergeType::Selection;
+			header_node->ir.merge_info.merge_type = MergeType::Selection;
 
 			// Assume both paths can return or break, leaving the merge unreachable.
 			if (bb->get_merge_bb() && bb_map.count(bb->get_merge_bb()))
-				node->ir.merge_info.merge_block = bb_map[bb->get_merge_bb()]->node;
+				header_node->ir.merge_info.merge_block = bb_map[bb->get_merge_bb()]->node;
 		}
 		else if (bb->get_merge() == llvm::BasicBlock::Merge::Loop)
 		{
-			node->ir.merge_info.merge_type = MergeType::Loop;
+			header_node->ir.merge_info.merge_type = MergeType::Loop;
 
 			// In infinite loops, merge block may be unreachable.
 			if (bb->get_merge_bb() && bb_map.count(bb->get_merge_bb()))
-				node->ir.merge_info.merge_block = bb_map[bb->get_merge_bb()]->node;
+				header_node->ir.merge_info.merge_block = bb_map[bb->get_merge_bb()]->node;
 
 			// If back-edge is not reachable, we'll resolve that later.
 			if (bb->get_continue_bb() && bb_map.count(bb->get_continue_bb()))
-				node->ir.merge_info.continue_block = bb_map[bb->get_continue_bb()]->node;
+				header_node->ir.merge_info.continue_block = bb_map[bb->get_continue_bb()]->node;
 		}
 #endif
 		/* Initial CFG edges are registered before instruction lowering. If an
