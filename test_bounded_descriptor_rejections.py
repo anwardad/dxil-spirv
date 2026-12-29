@@ -53,3 +53,5 @@ with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "nonuniform-sampler.hlsl", True, "sampler", "divergent implicit-LOD Sample sampler fallback", source_dir="bounded-descriptor-reject")
     compile_case(temp, "nonuniform-texture-sample-level.hlsl", True, "SampleLevel texture", "divergent SampleLevel texture fallback", source_dir="bounded-descriptor-reject")
     compile_case(temp, "nonuniform-sampler-sample-level.hlsl", True, "SampleLevel sampler", "divergent SampleLevel sampler fallback", source_dir="bounded-descriptor-reject")
+    compile_case(temp, "nonuniform-texture-sample-bias.hlsl", True, "SampleBias texture", "divergent SampleBias texture fallback", source_dir="bounded-descriptor-reject")
+    compile_case(temp, "nonuniform-sampler-sample-bias.hlsl", True, "SampleBias sampler", "divergent SampleBias sampler fallback", source_dir="bounded-descriptor-reject")
