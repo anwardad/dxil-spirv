@@ -2,5 +2,5 @@ float4 main(float2 uv : TEXCOORD0, nointerpolation uint descriptor_index : TEXCO
 {
     Texture2D<float4> texture = ResourceDescriptorHeap[0];
     SamplerState sampler = SamplerDescriptorHeap[NonUniformResourceIndex(descriptor_index)];
-    return texture.SampleGrad(sampler, uv, float2(0.01, 0.0), float2(0.0, 0.01));
+    return texture.SampleGrad(sampler, uv, float2(0.01, 0.0), float2(0.0, 0.01), int2(1, -1));
 }
