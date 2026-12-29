@@ -11,7 +11,7 @@ dxc, converter = sys.argv[1:]
 root = os.path.join(os.path.dirname(__file__), "shaders")
 
 
-def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None):
+def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None, expect_switch=None):
     source_dir = source_dir or ("bounded-descriptor" if expect_success else "bounded-descriptor-reject")
     source = os.path.join(root, source_dir, filename)
     dxil = os.path.join(temp, filename + ".dxil")
@@ -35,6 +35,16 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
             sys.stderr.write(result.stdout)
             raise SystemExit(1)
         print("Correctly accepted %s descriptor access." % (success_description or ("wave-uniform " + resource_kind)))
+        if expect_switch is not None:
+            with open(output, "r", encoding="utf-8") as assembly_file:
+                assembly = assembly_file.read()
+            has_switch = "OpSwitch" in assembly
+            if has_switch != expect_switch:
+                sys.stderr.write("Unexpected bounded sampling control-flow lowering for %s.\\n" % filename)
+                raise SystemExit(1)
+            if expect_switch and "OpPhi" not in assembly:
+                sys.stderr.write("Expected OpPhi result merge for bounded sampling case %s.\\n" % filename)
+                raise SystemExit(1)
     else:
         expected = "Bounded descriptor heap mode cannot lower this non-uniform resource type."
         sampling_only = "Bounded descriptor handle is sampling-only."
@@ -49,20 +59,20 @@ with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "uniform-texture-sampler.bindless.bounded.sm66.frag", True, "texture and sampler")
     compile_case(temp, "uniform-texture-sampler-explicit-nonuniform.bindless.bounded.sm66.frag", True, "explicitly marked wave-uniform texture and sampler")
     compile_case(temp, "raw-buffer-heap.ssbo.bindless.bounded.sm66.frag", True, "SSBO", "divergent SSBO pointer selection")
-    compile_case(temp, "nonuniform-texture.hlsl", True, "texture", "divergent implicit-LOD Sample texture fallback", source_dir="bounded-descriptor-reject")
-    compile_case(temp, "nonuniform-sampler.hlsl", True, "sampler", "divergent implicit-LOD Sample sampler fallback", source_dir="bounded-descriptor-reject")
-    compile_case(temp, "nonuniform-texture-sample-level.hlsl", True, "SampleLevel texture", "divergent SampleLevel texture fallback", source_dir="bounded-descriptor-reject")
-    compile_case(temp, "nonuniform-sampler-sample-level.hlsl", True, "SampleLevel sampler", "divergent SampleLevel sampler fallback", source_dir="bounded-descriptor-reject")
-    compile_case(temp, "nonuniform-texture-sample-bias.hlsl", True, "SampleBias texture", "divergent SampleBias texture fallback", source_dir="bounded-descriptor-reject")
-    compile_case(temp, "nonuniform-sampler-sample-bias.hlsl", True, "SampleBias sampler", "divergent SampleBias sampler fallback", source_dir="bounded-descriptor-reject")
-    compile_case(temp, "nonuniform-texture-sample-grad.hlsl", True, "SampleGrad texture", "divergent SampleGrad texture fallback", source_dir="bounded-descriptor-reject")
-    compile_case(temp, "nonuniform-sampler-sample-grad.hlsl", True, "SampleGrad sampler", "divergent SampleGrad sampler fallback", source_dir="bounded-descriptor-reject")
-    compile_case(temp, "nonuniform-texture-sample-cmp.hlsl", True, "SampleCmp texture", "divergent SampleCmp texture fallback", source_dir="bounded-descriptor-reject")
-    compile_case(temp, "nonuniform-sampler-sample-cmp.hlsl", True, "SampleCmp sampler", "divergent SampleCmp sampler fallback", source_dir="bounded-descriptor-reject")
-    compile_case(temp, "nonuniform-texture-sample-cmp-level-zero.hlsl", True, "SampleCmpLevelZero texture", "divergent SampleCmpLevelZero texture fallback", source_dir="bounded-descriptor-reject")
-    compile_case(temp, "nonuniform-sampler-sample-cmp-level-zero.hlsl", True, "SampleCmpLevelZero sampler", "divergent SampleCmpLevelZero sampler fallback", source_dir="bounded-descriptor-reject")
-    compile_case(temp, "nonuniform-texture-sample-cmp-grad.hlsl", True, "SampleCmpGrad texture", "divergent SampleCmpGrad texture fallback", source_dir="bounded-descriptor-reject")
-    compile_case(temp, "nonuniform-sampler-sample-cmp-grad.hlsl", True, "SampleCmpGrad sampler", "divergent SampleCmpGrad sampler fallback", source_dir="bounded-descriptor-reject")
+    compile_case(temp, "nonuniform-texture.hlsl", True, "texture", "divergent implicit-LOD Sample texture fallback", source_dir="bounded-descriptor-reject", expect_switch=False)
+    compile_case(temp, "nonuniform-sampler.hlsl", True, "sampler", "divergent implicit-LOD Sample sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=False)
+    compile_case(temp, "nonuniform-texture-sample-level.hlsl", True, "SampleLevel texture", "divergent SampleLevel texture fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
+    compile_case(temp, "nonuniform-sampler-sample-level.hlsl", True, "SampleLevel sampler", "divergent SampleLevel sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
+    compile_case(temp, "nonuniform-texture-sample-bias.hlsl", True, "SampleBias texture", "divergent SampleBias texture fallback", source_dir="bounded-descriptor-reject", expect_switch=False)
+    compile_case(temp, "nonuniform-sampler-sample-bias.hlsl", True, "SampleBias sampler", "divergent SampleBias sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=False)
+    compile_case(temp, "nonuniform-texture-sample-grad.hlsl", True, "SampleGrad texture", "divergent SampleGrad texture fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
+    compile_case(temp, "nonuniform-sampler-sample-grad.hlsl", True, "SampleGrad sampler", "divergent SampleGrad sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
+    compile_case(temp, "nonuniform-texture-sample-cmp.hlsl", True, "SampleCmp texture", "divergent SampleCmp texture fallback", source_dir="bounded-descriptor-reject", expect_switch=False)
+    compile_case(temp, "nonuniform-sampler-sample-cmp.hlsl", True, "SampleCmp sampler", "divergent SampleCmp sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=False)
+    compile_case(temp, "nonuniform-texture-sample-cmp-level-zero.hlsl", True, "SampleCmpLevelZero texture", "divergent SampleCmpLevelZero texture fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
+    compile_case(temp, "nonuniform-sampler-sample-cmp-level-zero.hlsl", True, "SampleCmpLevelZero sampler", "divergent SampleCmpLevelZero sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
+    compile_case(temp, "nonuniform-texture-sample-cmp-grad.hlsl", True, "SampleCmpGrad texture", "divergent SampleCmpGrad texture fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
+    compile_case(temp, "nonuniform-sampler-sample-cmp-grad.hlsl", True, "SampleCmpGrad sampler", "divergent SampleCmpGrad sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
     compile_case(temp, "nonuniform-texture-gather.hlsl", True, "TextureGather texture", "divergent TextureGather texture fallback", source_dir="bounded-descriptor-reject")
     compile_case(temp, "nonuniform-sampler-gather.hlsl", True, "TextureGather sampler", "divergent TextureGather sampler fallback", source_dir="bounded-descriptor-reject")
     compile_case(temp, "nonuniform-texture-gather-cmp.hlsl", True, "TextureGatherCmp texture", "divergent TextureGatherCmp texture fallback", source_dir="bounded-descriptor-reject")
