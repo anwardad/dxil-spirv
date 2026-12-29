@@ -989,6 +989,8 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 			}
 			else if (image_ops & spv::ImageOperandsBiasMask)
 				slot_sample->add_id(bias_id);
+			if (image_ops & (spv::ImageOperandsConstOffsetMask | spv::ImageOperandsOffsetMask))
+				slot_sample->add_id(build_texel_offset_vector(impl, offsets, num_coords, image_ops, false));
 			if (image_ops & spv::ImageOperandsMinLodMask)
 				slot_sample->add_id(aux_argument);
 			impl.add(slot_sample);
