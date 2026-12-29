@@ -2267,6 +2267,10 @@ bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
 	LOGI("Bounded constant-index reload load operand attached (ptr=%u).\\n", access->id);
 	impl.add(load);
 	LOGI("Bounded constant-index reload load added (id=%u).\\n", load->id);
+	/* build_sampled_image() resolves the opaque handle type through id_to_type.
+	 * This synthetic constant-slot OpLoad bypasses the normal LLVM value mapper,
+	 * so register its result type explicitly. */
+	impl.id_to_type[load->id] = element_type_id;
 
 	auto &loaded_meta = impl.handle_to_resource_meta[load->id];
 	loaded_meta = meta;
