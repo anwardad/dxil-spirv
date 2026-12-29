@@ -642,6 +642,94 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 	combined_image_sampler_id = impl.build_sampled_image(image_id, sampler_id, comparison_sampling);
 
 	// Comparison sampling only returns a scalar, so we'll need to splat out result.
+	auto image_meta = impl.handle_to_resource_meta[image_id];
+	auto sampler_meta = impl.handle_to_resource_meta[sampler_id];
+	if (image_meta.deferred_sampling_handle || sampler_meta.deferred_sampling_handle)
+	{
+		if (!impl.options.bounded_descriptor_heap || sparse)
+		{
+			LOGE("Bounded SampleGrad fallback requires non-sparse bounded sampling.\n");
+			return false;
+		}
+		if (image_meta.deferred_sampling_handle && sampler_meta.deferred_sampling_handle)
+		{
+			LOGE("Bounded SampleGrad fallback cannot lower two independently divergent opaque handles.\n");
+			return false;
+		}
+
+		spv::Id descriptor_index_id = image_meta.deferred_sampling_handle ?
+				image_meta.descriptor_index_id : sampler_meta.descriptor_index_id;
+		if (!descriptor_index_id)
+		{
+			LOGE("Bounded SampleGrad fallback is missing its descriptor index.\n");
+			return false;
+		}
+
+		spv::Id selected_sample = 0;
+		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		{
+			spv::Id slot_image_id = image_id;
+			spv::Id slot_sampler_id = sampler_id;
+			if (image_meta.deferred_sampling_handle &&
+					!build_bounded_constant_index_resource_handle(impl, image_meta, descriptor_index, &slot_image_id))
+				return false;
+			if (sampler_meta.deferred_sampling_handle &&
+					!build_bounded_constant_index_resource_handle(impl, sampler_meta, descriptor_index, &slot_sampler_id))
+				return false;
+
+			spv::Id slot_sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, comparison_sampling);
+			Operation *slot_sample = impl.allocate(spv_op, sample_type);
+			impl.decorate_relaxed_precision(get_composite_element_type(instruction->getType()), slot_sample->id, true);
+			slot_sample->add_id(slot_sampled_image);
+			slot_sample->add_id(impl.build_vector(builder.makeFloatType(32), coord, num_coords_full));
+			if (dref_id)
+				slot_sample->add_id(dref_id);
+			slot_sample->add_literal(image_ops);
+			if (image_ops & spv::ImageOperandsGradMask)
+			{
+				slot_sample->add_id(impl.build_vector(builder.makeFloatType(32), grad_x, num_coords));
+				slot_sample->add_id(impl.build_vector(builder.makeFloatType(32), grad_y, num_coords));
+			}
+			else if (image_ops & spv::ImageOperandsBiasMask)
+				slot_sample->add_id(bias_id);
+			if (image_ops & (spv::ImageOperandsConstOffsetMask | spv::ImageOperandsOffsetMask))
+				slot_sample->add_id(build_texel_offset_vector(impl, offsets, num_coords, image_ops, false));
+			if (image_ops & spv::ImageOperandsMinLodMask)
+				slot_sample->add_id(aux_argument);
+			impl.add(slot_sample);
+
+			if (descriptor_index == 0)
+				selected_sample = slot_sample->id;
+			else
+			{
+				Operation *matches_slot = impl.allocate(spv::OpIEqual, builder.makeBoolType());
+				matches_slot->add_ids({ descriptor_index_id, builder.makeUintConstant(descriptor_index) });
+				impl.add(matches_slot);
+				Operation *select_sample = impl.allocate(spv::OpSelect, sample_type);
+				select_sample->add_ids({ matches_slot->id, slot_sample->id, selected_sample });
+				impl.add(select_sample);
+				selected_sample = select_sample->id;
+			}
+		}
+
+		auto *target_type = get_composite_element_type(instruction->getType());
+		if (comparison_sampling)
+		{
+			impl.fixup_load_type_typed(image_meta.component_type, 1, selected_sample, target_type);
+			Operation *splat_op =
+				impl.allocate(spv::OpCompositeConstruct, builder.makeVectorType(impl.get_type_id(target_type), 4));
+			splat_op->add_ids({ selected_sample, selected_sample, selected_sample, selected_sample });
+			impl.add(splat_op);
+			impl.rewrite_value(instruction, splat_op->id);
+		}
+		else
+		{
+			impl.fixup_load_type_typed(image_meta.component_type, 4, selected_sample, target_type);
+			impl.rewrite_value(instruction, selected_sample);
+		}
+		return true;
+	}
+
 	Operation *op = impl.allocate(spv_op, instruction, sample_type);
 
 	if (!sparse)
