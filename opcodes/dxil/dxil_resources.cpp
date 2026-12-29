@@ -1220,16 +1220,17 @@ static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
 						LOGI("Bounded opaque handle consumer has no direct callee.\\n");
 						return false;
 					}
-					/* DXC preserves the operation kind in the intrinsic name.
-					 * Do not infer SampleLevel from the numeric opcode argument:
-					 * the pinned DXC lowers this source to opcode 60 while retaining
-					 * the dx.op.sampleLevel.f32 intrinsic name. */
 					auto name = callee->getName();
-					if (name.find("dx.op.sampleLevel.") != 0)
+					auto *opcode = llvm::dyn_cast<llvm::ConstantInt>(call->getArgOperand(0));
+					if (!opcode)
 					{
-						LOGI("Bounded opaque handle consumer is %s, not SampleLevel.\\n", name.c_str());
+						LOGI("Bounded opaque handle consumer %s has a non-constant DXIL opcode.\\n", name.c_str());
 						return false;
 					}
+					uint64_t opcode_value = opcode->getUniqueInteger().getZExtValue();
+					LOGI("Bounded opaque handle consumer %s has DXIL opcode %u.\\n", name.c_str(), unsigned(opcode_value));
+					if (opcode_value != 62)
+						return false;
 				}
 			}
 		}
