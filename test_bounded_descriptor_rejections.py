@@ -11,7 +11,7 @@ dxc, converter = sys.argv[1:]
 root = os.path.join(os.path.dirname(__file__), "shaders")
 
 
-def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None, expect_switch=None):
+def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None, expect_switch=None, expect_loop=None):
     source_dir = source_dir or ("bounded-descriptor" if expect_success else "bounded-descriptor-reject")
     source = os.path.join(root, source_dir, filename)
     dxil = os.path.join(temp, filename + ".dxil")
@@ -35,16 +35,22 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
             sys.stderr.write(result.stdout)
             raise SystemExit(1)
         print("Correctly accepted %s descriptor access." % (success_description or ("wave-uniform " + resource_kind)))
-        if expect_switch is not None:
+        if expect_switch is not None or expect_loop is not None:
             with open(output, "r", encoding="utf-8") as assembly_file:
                 assembly = assembly_file.read()
-            has_switch = "OpSwitch" in assembly
-            if has_switch != expect_switch:
-                sys.stderr.write("Unexpected bounded sampling control-flow lowering for %s.\n" % filename)
-                raise SystemExit(1)
-            if expect_switch and "OpPhi" not in assembly:
-                sys.stderr.write("Expected OpPhi result merge for bounded sampling case %s.\n" % filename)
-                raise SystemExit(1)
+            if expect_switch is not None:
+                has_switch = "OpSwitch" in assembly
+                if has_switch != expect_switch:
+                    sys.stderr.write("Unexpected bounded sampling control-flow lowering for %s.\n" % filename)
+                    raise SystemExit(1)
+                if expect_switch and "OpPhi" not in assembly:
+                    sys.stderr.write("Expected OpPhi result merge for bounded sampling case %s.\n" % filename)
+                    raise SystemExit(1)
+            if expect_loop is not None:
+                has_loop = "OpLoopMerge" in assembly
+                if has_loop != expect_loop:
+                    sys.stderr.write("Unexpected loop structure for bounded sampling case %s.\n" % filename)
+                    raise SystemExit(1)
     else:
         expected = "Bounded descriptor heap mode cannot lower this non-uniform resource type."
         sampling_only = "Bounded descriptor handle is sampling-only."
@@ -63,6 +69,8 @@ with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "nonuniform-sampler.hlsl", True, "sampler", "divergent implicit-LOD Sample sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=False)
     compile_case(temp, "nonuniform-texture-sample-level.hlsl", True, "SampleLevel texture", "divergent SampleLevel texture fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
     compile_case(temp, "nonuniform-sampler-sample-level.hlsl", True, "SampleLevel sampler", "divergent SampleLevel sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
+    compile_case(temp, "nonuniform-texture-sample-level-selection.hlsl", True, "SampleLevel selection header", "bounded SampleLevel dispatch inside a selection header", source_dir="bounded-descriptor-reject", expect_switch=True)
+    compile_case(temp, "nonuniform-texture-sample-level-do-while.hlsl", True, "SampleLevel loop header", "bounded SampleLevel dispatch inside a do-while loop header", source_dir="bounded-descriptor-reject", expect_switch=True, expect_loop=True)
     compile_case(temp, "nonuniform-texture-sample-bias.hlsl", True, "SampleBias texture", "divergent SampleBias texture fallback", source_dir="bounded-descriptor-reject", expect_switch=False)
     compile_case(temp, "nonuniform-sampler-sample-bias.hlsl", True, "SampleBias sampler", "divergent SampleBias sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=False)
     compile_case(temp, "nonuniform-texture-sample-grad.hlsl", True, "SampleGrad texture", "divergent SampleGrad texture fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
