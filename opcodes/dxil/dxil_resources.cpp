@@ -2259,10 +2259,14 @@ bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
 	access->add_id(meta.reference.var_id);
 	access->add_id(builder.makeUintConstant(descriptor_index));
 	impl.add(access);
+	LOGI("Bounded constant-index reload access chain added (id=%u).\\n", access->id);
 
 	auto *load = impl.allocate(spv::OpLoad, element_type_id);
+	LOGI("Bounded constant-index reload load allocated (type=%u).\\n", element_type_id);
 	load->add_id(access->id);
+	LOGI("Bounded constant-index reload load operand attached (ptr=%u).\\n", access->id);
 	impl.add(load);
+	LOGI("Bounded constant-index reload load added (id=%u).\\n", load->id);
 
 	auto &loaded_meta = impl.handle_to_resource_meta[load->id];
 	loaded_meta = meta;
