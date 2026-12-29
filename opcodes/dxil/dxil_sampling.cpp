@@ -28,6 +28,8 @@
 #include "spirv_module.hpp"
 #include "logging.hpp"
 #include "opcodes/converter_impl.hpp"
+#include "node.hpp"
+#include "node_pool.hpp"
 #include "dxil_ags.hpp"
 
 namespace dxil_spv
@@ -40,6 +42,68 @@ bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
 
 namespace dxil_spv
 {
+/* Split the current DXIL block into a structured switch. Each case performs
+ * exactly one constant-index opaque-handle load and one texture operation.
+ * The merge PHI carries the selected numeric result back to normal lowering. */
+static bool begin_bounded_sampling_dispatch(Converter::Impl &impl, spv::Id descriptor_index_id,
+                                            Vector<CFGNode *> &case_nodes, CFGNode *&merge_node)
+{
+	if (!impl.current_node_pool || !impl.current_cfg_node || !impl.current_block || !descriptor_index_id)
+	{
+		LOGE("Bounded sampling dispatch cannot access the active CFG node pool.\\n");
+		return false;
+	}
+
+	CFGNode *source_node = impl.current_cfg_node;
+	source_node->clear_branches();
+	source_node->ir.merge_info = {};
+	source_node->ir.terminator = {};
+
+	CFGNode *dispatch_node = impl.current_node_pool->create_node();
+	merge_node = impl.current_node_pool->create_node();
+	dispatch_node->name = "bounded-sampling-dispatch";
+	merge_node->name = "bounded-sampling-merge";
+
+	source_node->ir.terminator.type = Terminator::Type::Branch;
+	source_node->ir.terminator.direct_block = dispatch_node;
+	source_node->add_branch(dispatch_node);
+
+	dispatch_node->ir.merge_info.merge_type = MergeType::Selection;
+	dispatch_node->ir.merge_info.merge_block = merge_node;
+	dispatch_node->ir.terminator.type = Terminator::Type::Switch;
+	dispatch_node->ir.terminator.conditional_id = descriptor_index_id;
+
+	case_nodes.clear();
+	case_nodes.reserve(256);
+	for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		case_nodes.push_back(impl.current_node_pool->create_node());
+
+	Terminator::Case default_case = {};
+	default_case.node = case_nodes[0];
+	default_case.is_default = true;
+	dispatch_node->ir.terminator.cases.push_back(default_case);
+	dispatch_node->add_branch(case_nodes[0]);
+
+	for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+	{
+		CFGNode *case_node = case_nodes[descriptor_index];
+		case_node->ir.terminator.type = Terminator::Type::Branch;
+		case_node->ir.terminator.direct_block = merge_node;
+		case_node->add_branch(merge_node);
+
+		Terminator::Case switch_case = {};
+		switch_case.node = case_node;
+		switch_case.value = descriptor_index;
+		switch_case.global_order = descriptor_index;
+		dispatch_node->ir.terminator.cases.push_back(switch_case);
+		dispatch_node->add_branch(case_node);
+	}
+
+	impl.current_cfg_node = merge_node;
+	impl.current_block = &merge_node->ir.operations;
+	return true;
+}
+
 bool get_image_dimensions_query_size(Converter::Impl &impl, spv::Builder &builder, spv::Id image_id,
                                      uint32_t *num_coords)
 {
@@ -553,33 +617,41 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		LOGI("Bounded sampling fallback: deferred image=%u sampler=%u descriptor_index_id=%u.\n",
 		     deferred_image, deferred_sampler, descriptor_index_id);
 
-		spv::Id selected_sample = 0;
+		Vector<CFGNode *> case_nodes;
+		CFGNode *merge_node = nullptr;
+		if (!begin_bounded_sampling_dispatch(impl, descriptor_index_id, case_nodes, merge_node))
+			return false;
+
+		PHI result_phi = {};
+		result_phi.id = impl.get_id_for_value(instruction);
+		result_phi.type_id = impl.get_type_id(instruction->getType());
+		result_phi.incoming.reserve(256);
+		auto *target_type = get_composite_element_type(instruction->getType());
+
 		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
 		{
+			CFGNode *case_node = case_nodes[descriptor_index];
+			impl.current_cfg_node = case_node;
+			impl.current_block = &case_node->ir.operations;
+
 			spv::Id slot_image_id = image_id;
 			spv::Id slot_sampler_id = sampler_id;
 			if (deferred_image &&
 					!build_bounded_constant_index_resource_handle(impl, fallback_image_meta, descriptor_index, &slot_image_id))
 			{
-				LOGE("Bounded sampling fallback failed to reload texture descriptor slot %u (var=%u, bindless=%u, storage=%u).\n",
-				     descriptor_index, fallback_image_meta.reference.var_id,
-				     fallback_image_meta.reference.bindless, unsigned(fallback_image_meta.storage));
+				LOGE("Bounded sampling fallback failed to reload texture descriptor slot %u.\\n", descriptor_index);
 				return false;
 			}
 			if (deferred_sampler &&
 					!build_bounded_constant_index_resource_handle(impl, fallback_sampler_meta, descriptor_index, &slot_sampler_id))
 			{
-				LOGE("Bounded sampling fallback failed to reload sampler descriptor slot %u (var=%u, bindless=%u, storage=%u).\n",
-				     descriptor_index, fallback_sampler_meta.reference.var_id,
-				     fallback_sampler_meta.reference.bindless, unsigned(fallback_sampler_meta.storage));
+				LOGE("Bounded sampling fallback failed to reload sampler descriptor slot %u.\\n", descriptor_index);
 				return false;
 			}
 
 			spv::Id slot_sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, false);
-			/* Each descriptor slot needs its own result ID. The LLVM instruction's
-			 * mapped ID is reserved for the final selected sample below. */
 			Operation *slot_sample = impl.allocate(spv_op, sample_type);
-			impl.decorate_relaxed_precision(get_composite_element_type(instruction->getType()), slot_sample->id, true);
+			impl.decorate_relaxed_precision(target_type, slot_sample->id, true);
 			slot_sample->add_id(slot_sampled_image);
 			slot_sample->add_id(impl.build_vector(builder.makeFloatType(32), coord, num_coords_full));
 			if (comparison_sampling)
@@ -593,49 +665,34 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 				slot_sample->add_id(grad_y);
 			}
 			if (image_ops & (spv::ImageOperandsConstOffsetMask | spv::ImageOperandsOffsetMask))
-			{
-				spv::Id offset_vec = build_texel_offset_vector(impl, offsets, num_coords, image_ops, false);
-				slot_sample->add_id(offset_vec);
-			}
+				slot_sample->add_id(build_texel_offset_vector(impl, offsets, num_coords, image_ops, false));
 			if (image_ops & spv::ImageOperandsMinLodMask)
 				slot_sample->add_id(min_lod_argument);
 			impl.add(slot_sample);
 
-			if (descriptor_index == 0)
+			spv::Id case_result_id = slot_sample->id;
+			auto component_type = fallback_image_meta.component_type;
+			if (comparison_sampling)
 			{
-				selected_sample = slot_sample->id;
+				impl.fixup_load_type_typed(component_type, 1, case_result_id, target_type);
+				Operation *splat_op = impl.allocate(spv::OpCompositeConstruct,
+						builder.makeVectorType(impl.get_type_id(target_type), 4));
+				splat_op->add_ids({ case_result_id, case_result_id, case_result_id, case_result_id });
+				impl.add(splat_op);
+				case_result_id = splat_op->id;
 			}
 			else
-			{
-				Operation *matches_slot = impl.allocate(spv::OpIEqual, builder.makeBoolType());
-				matches_slot->add_id(descriptor_index_id);
-				matches_slot->add_id(builder.makeUintConstant(descriptor_index));
-				impl.add(matches_slot);
+				impl.fixup_load_type_typed(component_type, 4, case_result_id, target_type);
 
-				Operation *select_sample = impl.allocate(spv::OpSelect, sample_type);
-				select_sample->add_id(matches_slot->id);
-				select_sample->add_id(slot_sample->id);
-				select_sample->add_id(selected_sample);
-				impl.add(select_sample);
-				selected_sample = select_sample->id;
-			}
+			IncomingValue incoming = {};
+			incoming.block = case_node;
+			incoming.id = case_result_id;
+			result_phi.incoming.push_back(incoming);
 		}
 
-		auto *target_type = get_composite_element_type(instruction->getType());
-		if (comparison_sampling)
-		{
-			impl.fixup_load_type_typed(fallback_image_meta.component_type, 1, selected_sample, target_type);
-			Operation *splat_op =
-				impl.allocate(spv::OpCompositeConstruct, builder.makeVectorType(impl.get_type_id(target_type), 4));
-			splat_op->add_ids({ selected_sample, selected_sample, selected_sample, selected_sample });
-			impl.add(splat_op);
-			impl.rewrite_value(instruction, splat_op->id);
-		}
-		else
-		{
-			impl.fixup_load_type_typed(fallback_image_meta.component_type, 4, selected_sample, target_type);
-			impl.rewrite_value(instruction, selected_sample);
-		}
+		merge_node->ir.phi.push_back(std::move(result_phi));
+		impl.current_cfg_node = merge_node;
+		impl.current_block = &merge_node->ir.operations;
 		return true;
 	}
 
@@ -960,9 +1017,23 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 			return false;
 
 		spv::Id dref_id = comparison_sampling ? impl.get_id_for_value(instruction->getOperand(10)) : 0;
-		spv::Id selected_sample = 0;
+		Vector<CFGNode *> case_nodes;
+		CFGNode *merge_node = nullptr;
+		if (!begin_bounded_sampling_dispatch(impl, descriptor_index_id, case_nodes, merge_node))
+			return false;
+
+		PHI result_phi = {};
+		result_phi.id = impl.get_id_for_value(instruction);
+		result_phi.type_id = impl.get_type_id(instruction->getType());
+		auto *target_type = get_composite_element_type(instruction->getType());
+		result_phi.incoming.reserve(256);
+
 		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
 		{
+			CFGNode *case_node = case_nodes[descriptor_index];
+			impl.current_cfg_node = case_node;
+			impl.current_block = &case_node->ir.operations;
+
 			spv::Id slot_image_id = image_id;
 			spv::Id slot_sampler_id = sampler_id;
 			if (deferred_image && !build_bounded_constant_index_resource_handle(impl, fallback_image_meta, descriptor_index, &slot_image_id))
@@ -995,35 +1066,29 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 				slot_sample->add_id(aux_argument);
 			impl.add(slot_sample);
 
-			if (!descriptor_index)
-				selected_sample = slot_sample->id;
-			else
+			spv::Id case_result_id = slot_sample->id;
+			auto component_type = fallback_image_meta.component_type;
+			if (comparison_sampling)
 			{
-				Operation *matches_slot = impl.allocate(spv::OpIEqual, builder.makeBoolType());
-				matches_slot->add_ids({ descriptor_index_id, builder.makeUintConstant(descriptor_index) });
-				impl.add(matches_slot);
-				Operation *select_sample = impl.allocate(spv::OpSelect, sample_type);
-				select_sample->add_ids({ matches_slot->id, slot_sample->id, selected_sample });
-				impl.add(select_sample);
-				selected_sample = select_sample->id;
+				impl.fixup_load_type_typed(component_type, 1, case_result_id, target_type);
+				Operation *splat_op = impl.allocate(spv::OpCompositeConstruct,
+						builder.makeVectorType(impl.get_type_id(target_type), 4));
+				splat_op->add_ids({ case_result_id, case_result_id, case_result_id, case_result_id });
+				impl.add(splat_op);
+				case_result_id = splat_op->id;
 			}
+			else
+				impl.fixup_load_type_typed(component_type, 4, case_result_id, target_type);
+
+			IncomingValue incoming = {};
+			incoming.block = case_node;
+			incoming.id = case_result_id;
+			result_phi.incoming.push_back(incoming);
 		}
-		if (comparison_sampling)
-		{
-			spv::Id loaded_id = selected_sample;
-			auto tmp = meta.component_type;
-			impl.fixup_load_type_typed(tmp, 1, loaded_id, get_composite_element_type(instruction->getType()));
-			Operation *splat_op = impl.allocate(spv::OpCompositeConstruct,
-					builder.makeVectorType(impl.get_type_id(get_composite_element_type(instruction->getType())), 4));
-			splat_op->add_ids({ loaded_id, loaded_id, loaded_id, loaded_id });
-			impl.add(splat_op);
-			impl.rewrite_value(instruction, splat_op->id);
-		}
-		else
-		{
-			impl.fixup_load_type_typed(meta.component_type, 4, selected_sample, get_composite_element_type(instruction->getType()));
-			impl.rewrite_value(instruction, selected_sample);
-		}
+
+		merge_node->ir.phi.push_back(std::move(result_phi));
+		impl.current_cfg_node = merge_node;
+		impl.current_block = &merge_node->ir.operations;
 		return true;
 	}
 
