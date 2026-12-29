@@ -712,6 +712,10 @@ struct Converter::Impl
 
 	Vector<Operation *> *current_block = nullptr;
 	llvm::BasicBlock *current_bb = nullptr;
+	/* The active CFG node can move to synthetic blocks when an opcode is
+	 * lowered into structured control flow (for example, bounded sampling). */
+	CFGNodePool *current_node_pool = nullptr;
+	CFGNode *current_cfg_node = nullptr;
 	void add(Operation *op, bool is_rov = false);
 	Operation *allocate(spv::Op op);
 	Operation *allocate(spv::Op op, const llvm::Value *value);
