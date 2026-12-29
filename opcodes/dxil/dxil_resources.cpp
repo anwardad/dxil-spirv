@@ -1167,11 +1167,11 @@ static spv::Id build_instrumentation_size_query(Converter::Impl &impl,
 }
 
 /* Opaque image and sampler handles can only be rebuilt per descriptor slot
- * when every direct consumer is a supported sampling operation. Be deliberately
- * conservative: do not walk through PHIs, selects, casts, stores, or helper calls,
- * since those can hide non-sampling consumers or merge handles from different origins. */
-static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
-                                                        const llvm::Module &module)
+ * when every direct consumer has a dedicated bounded lowering. Be deliberately
+ * conservative: do not walk through PHIs, selects, casts, or helper calls, since
+ * those can hide unsupported consumers or merge handles from different origins. */
+static bool resource_handle_used_only_for_supported_ops(const llvm::CallInst *handle,
+                                                         const llvm::Module &module)
 {
 	if (!handle)
 		return false;
@@ -1229,13 +1229,14 @@ static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
 					}
 					uint64_t opcode_value = opcode->getUniqueInteger().getZExtValue();
 					LOGI("Bounded opaque handle consumer %s has DXIL opcode %u.\\n", name.c_str(), unsigned(opcode_value));
-					/* Sampling operations and TextureLoad have dedicated bounded
+					/* Sampling, TextureLoad, and TextureStore have dedicated bounded
 					 * lowering paths which rebuild opaque handles per descriptor slot. */
 					bool supported_sampling = (opcode_value >= 60 && opcode_value <= 65) ||
 							opcode_value == 73 || opcode_value == 74 ||
 							opcode_value == 224 || opcode_value == 254 || opcode_value == 255;
 					bool supported_texture_load = opcode_value == 66 && operand_index == 1;
-					if (!supported_sampling && !supported_texture_load)
+					bool supported_texture_store = opcode_value == 67 && operand_index == 1;
+					if (!supported_sampling && !supported_texture_load && !supported_texture_store)
 						return false;
 				}
 			}
@@ -1358,7 +1359,7 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 			 * issue constant-index samples for every slot and select the values. */
 			if (storage == spv::StorageClassUniformConstant &&
 					reference.bindless && instruction_offset_value &&
-					resource_handle_used_only_for_sampling(instruction, impl.bitcode_parser.get_module()))
+					resource_handle_used_only_for_supported_ops(instruction, impl.bitcode_parser.get_module()))
 			{
 				deferred_sampling_handle = true;
 				is_non_uniform = false;
@@ -2221,7 +2222,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 		meta.reference = reference;
 		meta.descriptor_index_id = descriptor_index_id;
 		meta.non_uniform = is_non_uniform;
-		meta.sampling_only = resource_handle_used_only_for_sampling(instruction, impl.bitcode_parser.get_module());
+		meta.sampling_only = resource_handle_used_only_for_supported_ops(instruction, impl.bitcode_parser.get_module());
 
 		if (is_non_uniform)
 		{
