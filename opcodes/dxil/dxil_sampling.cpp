@@ -345,6 +345,55 @@ static void build_gradient(Converter::Impl &impl, const spv::Id *coord, unsigned
 	ops |= spv::ImageOperandsGradMask;
 }
 
+/* Promote fragment implicit-LOD samples to explicit gradients before the
+ * bounded descriptor switch. Derivatives must not be evaluated inside the
+ * divergent per-descriptor cases. Scaling both gradients by 2^bias preserves
+ * SampleBias's LOD offset while allowing one sample operation per case. */
+static void build_fragment_gradient(Converter::Impl &impl, const spv::Id *coord, unsigned num_coords,
+                                    spv::Id bias_id, uint32_t &ops, spv::Id &grad_x, spv::Id &grad_y)
+{
+	auto &builder = impl.builder();
+	spv::Id float_type = builder.makeFloatType(32);
+	spv::Id coordinate_type = impl.build_vector_type(float_type, num_coords);
+	spv::Id coordinate_vector = impl.build_vector(float_type, coord, num_coords);
+
+	Operation *dx = impl.allocate(spv::OpDPdx, coordinate_type);
+	dx->add_id(coordinate_vector);
+	impl.add(dx);
+
+	Operation *dy = impl.allocate(spv::OpDPdy, coordinate_type);
+	dy->add_id(coordinate_vector);
+	impl.add(dy);
+	grad_x = dx->id;
+	grad_y = dy->id;
+
+	if (ops & spv::ImageOperandsBiasMask)
+	{
+		ops &= ~spv::ImageOperandsBiasMask;
+		if (!impl.glsl_std450_ext)
+			impl.glsl_std450_ext = builder.import("GLSL.std.450");
+
+		Operation *scale = impl.allocate(spv::OpExtInst, float_type);
+		scale->add_id(impl.glsl_std450_ext);
+		scale->add_literal(GLSLstd450Exp2);
+		scale->add_id(bias_id);
+		impl.add(scale);
+
+		spv::Op multiply_opcode = num_coords == 1 ? spv::OpFMul : spv::OpVectorTimesScalar;
+		Operation *scaled_dx = impl.allocate(multiply_opcode, coordinate_type);
+		scaled_dx->add_ids({ grad_x, scale->id });
+		impl.add(scaled_dx);
+
+		Operation *scaled_dy = impl.allocate(multiply_opcode, coordinate_type);
+		scaled_dy->add_ids({ grad_y, scale->id });
+		impl.add(scaled_dy);
+		grad_x = scaled_dx->id;
+		grad_y = scaled_dy->id;
+	}
+
+	ops |= spv::ImageOperandsGradMask;
+}
+
 static spv::Id emit_workaround_clamp_cube_mips(Converter::Impl &impl, spv::Id image_id, spv::Id bias_level_argument)
 {
 	auto &builder = impl.builder();
@@ -626,6 +675,14 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 
 		bool explicit_lod_sampling = spv_op == spv::OpImageSampleExplicitLod ||
 		                             spv_op == spv::OpImageSampleDrefExplicitLod;
+		if (!explicit_lod_sampling && impl.execution_model == spv::ExecutionModelFragment)
+		{
+			/* Derive gradients in the original block, before the generated switch.
+			 * This keeps all derivative work outside divergent descriptor control flow. */
+			build_fragment_gradient(impl, coord, num_coords, bias_level_argument, image_ops, grad_x, grad_y);
+			spv_op = comparison_sampling ? spv::OpImageSampleDrefExplicitLod : spv::OpImageSampleExplicitLod;
+			explicit_lod_sampling = true;
+		}
 		if (explicit_lod_sampling)
 		{
 			Vector<CFGNode *> case_nodes;
