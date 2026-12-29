@@ -61,6 +61,9 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
                 if expect_grad and ("OpImageSampleImplicitLod" in assembly or "OpImageSampleDrefImplicitLod" in assembly):
                     sys.stderr.write("Implicit-LOD sample remained inside bounded dispatch for %s.\n" % filename)
                     raise SystemExit(1)
+                if expect_grad and ("OpDPdx" not in assembly or "OpDPdy" not in assembly):
+                    sys.stderr.write("Expected derivatives to be calculated before bounded dispatch for %s.\n" % filename)
+                    raise SystemExit(1)
             if expect_bias_scale and ("Exp2" not in assembly or "OpVectorTimesScalar" not in assembly):
                 sys.stderr.write("Expected SampleBias gradient scaling in bounded sampling case %s.\n" % filename)
                 raise SystemExit(1)
@@ -90,6 +93,8 @@ with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "nonuniform-sampler-sample-grad.hlsl", True, "SampleGrad sampler", "divergent SampleGrad sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
     compile_case(temp, "nonuniform-texture-sample-cmp.hlsl", True, "SampleCmp texture", "divergent SampleCmp texture fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True)
     compile_case(temp, "nonuniform-sampler-sample-cmp.hlsl", True, "SampleCmp sampler", "divergent SampleCmp sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True)
+    compile_case(temp, "nonuniform-texture-sample-cmp-bias.hlsl", True, "SampleCmpBias texture", "divergent SampleCmpBias texture fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True, expect_bias_scale=True)
+    compile_case(temp, "nonuniform-sampler-sample-cmp-bias.hlsl", True, "SampleCmpBias sampler", "divergent SampleCmpBias sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True, expect_bias_scale=True)
     compile_case(temp, "nonuniform-texture-sample-cmp-level-zero.hlsl", True, "SampleCmpLevelZero texture", "divergent SampleCmpLevelZero texture fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
     compile_case(temp, "nonuniform-sampler-sample-cmp-level-zero.hlsl", True, "SampleCmpLevelZero sampler", "divergent SampleCmpLevelZero sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
     compile_case(temp, "nonuniform-texture-sample-cmp-grad.hlsl", True, "SampleCmpGrad texture", "divergent SampleCmpGrad texture fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
