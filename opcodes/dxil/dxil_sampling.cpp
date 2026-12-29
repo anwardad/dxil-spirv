@@ -1096,6 +1096,7 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 			result_phi.id = impl.get_id_for_value(instruction);
 			result_phi.type_id = impl.get_type_id(instruction->getType());
 			auto *target_type = get_composite_element_type(instruction->getType());
+			impl.decorate_relaxed_precision(target_type, result_phi.id, true);
 			result_phi.incoming.reserve(256);
 
 			for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
