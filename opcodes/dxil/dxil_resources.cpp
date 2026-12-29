@@ -1968,8 +1968,14 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			else
 				offset_id = 0;
 
+			/* Preserve the deferred opaque-handle state set by
+			 * build_load_resource_handle(). Overwriting the metadata with the
+			 * base UAV declaration otherwise loses the bounded TextureStore
+			 * dispatch marker and leaves the placeholder slot-zero handle live. */
+			bool deferred_sampling_handle = impl.handle_to_resource_meta[loaded_id].deferred_sampling_handle;
 			auto &meta = impl.handle_to_resource_meta[loaded_id];
 			meta = incoming_meta;
+			meta.deferred_sampling_handle = deferred_sampling_handle;
 			meta.reference = reference;
 			meta.descriptor_index_id = descriptor_index_id;
 			meta.non_uniform = is_non_uniform;
