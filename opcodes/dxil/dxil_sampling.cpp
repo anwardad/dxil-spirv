@@ -1424,10 +1424,6 @@ bool emit_texture_load_instruction(Converter::Impl &impl, const llvm::CallInst *
 	else
 		opcode = sparse ? spv::OpImageSparseFetch : spv::OpImageFetch;
 
-	Operation *op = impl.allocate(opcode, instruction, sample_type);
-	if (!sparse)
-		impl.decorate_relaxed_precision(get_composite_element_type(instruction->getType()), op->id, true);
-
 	spv::Id coord_id;
 	if (num_coords == 0) // SubpassInput
 		coord_id = impl.build_splat_constant_vector(builder.makeUintType(32), builder.makeUintConstant(0), 2);
@@ -1446,6 +1442,91 @@ bool emit_texture_load_instruction(Converter::Impl &impl, const llvm::CallInst *
 		coord_id = add_op->id;
 		image_ops &= ~spv::ImageOperandsOffsetMask;
 	}
+
+	/* Opaque image handles cannot be selected on legacy Vulkan. TextureLoad
+	 * has no implicit derivatives, so lower it to one constant-index fetch/read
+	 * per switch case and merge the numeric texels with OpPhi. */
+	if (meta.deferred_sampling_handle)
+	{
+		if (!impl.options.bounded_descriptor_heap || sparse || num_coords == 0)
+		{
+			LOGE("Bounded TextureLoad fallback does not support sparse or input-attachment loads.\\n");
+			return false;
+		}
+
+		auto fallback_meta = meta;
+		spv::Id descriptor_index_id = fallback_meta.descriptor_index_id;
+		if (!descriptor_index_id)
+		{
+			LOGE("Bounded TextureLoad fallback is missing its descriptor index.\\n");
+			return false;
+		}
+
+		Vector<CFGNode *> case_nodes;
+		CFGNode *merge_node = nullptr;
+		if (!begin_bounded_sampling_dispatch(impl, descriptor_index_id, case_nodes, merge_node))
+			return false;
+
+		PHI result_phi = {};
+		result_phi.id = impl.get_id_for_value(instruction);
+		auto *target_type = get_composite_element_type(instruction->getType());
+		result_phi.type_id = builder.makeVectorType(impl.get_type_id(target_type), 4);
+		impl.decorate_relaxed_precision(target_type, result_phi.id, true);
+		result_phi.incoming.reserve(256);
+
+		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		{
+			CFGNode *case_node = case_nodes[descriptor_index];
+			impl.current_cfg_node = case_node;
+			impl.current_block = &case_node->ir.operations;
+
+			spv::Id slot_image_id = image_id;
+			if (!build_bounded_constant_index_resource_handle(impl, fallback_meta, descriptor_index, &slot_image_id))
+				return false;
+
+			spv::Op slot_opcode = is_uav ? spv::OpImageRead : spv::OpImageFetch;
+			Operation *slot_load = impl.allocate(slot_opcode, sample_type);
+			impl.decorate_relaxed_precision(target_type, slot_load->id, true);
+			slot_load->add_ids({ slot_image_id, coord_id });
+			slot_load->add_literal(image_ops);
+
+			if (!is_uav)
+			{
+				if (image_ops & spv::ImageOperandsLodMask)
+					slot_load->add_id(mip_or_sample);
+
+				if (image_ops & spv::ImageOperandsConstOffsetMask)
+					slot_load->add_id(build_texel_offset_vector(impl, offsets, num_coords, image_ops, false));
+			}
+
+			if (image_ops & spv::ImageOperandsSampleMask)
+			{
+				slot_load->add_id(mip_or_sample);
+				if (is_uav)
+					builder.addCapability(spv::CapabilityStorageImageMultisample);
+			}
+
+			add_vkmm_access_qualifiers(impl, slot_load, fallback_meta.vkmm);
+			impl.add(slot_load, fallback_meta.rov);
+
+			spv::Id case_result_id = slot_load->id;
+			impl.fixup_load_type_typed(fallback_meta.component_type, 4, case_result_id, target_type);
+
+			IncomingValue incoming = {};
+			incoming.block = case_node;
+			incoming.id = case_result_id;
+			result_phi.incoming.push_back(incoming);
+		}
+
+		merge_node->ir.phi.push_back(std::move(result_phi));
+		impl.current_cfg_node = merge_node;
+		impl.current_block = &merge_node->ir.operations;
+		return true;
+	}
+
+	Operation *op = impl.allocate(opcode, instruction, sample_type);
+	if (!sparse)
+		impl.decorate_relaxed_precision(get_composite_element_type(instruction->getType()), op->id, true);
 
 	op->add_ids({ image_id, coord_id });
 	op->add_literal(image_ops);
