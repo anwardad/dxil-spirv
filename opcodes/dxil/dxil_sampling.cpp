@@ -549,7 +549,9 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 			LOGI("Bounded SampleLevel slot %u: building sampled image from image=%u sampler=%u.\\n", descriptor_index, slot_image_id, slot_sampler_id);
 			spv::Id slot_sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, false);
 			LOGI("Bounded SampleLevel slot %u: sampled image id=%u.\\n", descriptor_index, slot_sampled_image);
-			Operation *slot_sample = impl.allocate(spv_op, instruction, sample_type);
+			/* Each descriptor slot needs its own result ID. The LLVM instruction's
+			 * mapped ID is reserved for the final selected sample below. */
+			Operation *slot_sample = impl.allocate(spv_op, sample_type);
 			LOGI("Bounded SampleLevel slot %u: sample operation allocated id=%u type=%u.\\n", descriptor_index, slot_sample->id, sample_type);
 			impl.decorate_relaxed_precision(get_composite_element_type(instruction->getType()), slot_sample->id, true);
 			slot_sample->add_id(slot_sampled_image);
