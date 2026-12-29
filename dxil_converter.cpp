@@ -6581,7 +6581,7 @@ bool Converter::Impl::emit_instruction(CFGNode *block, const llvm::Instruction &
 		return true;
 	}
 
-	current_block = &block->ir.operations;
+	current_block = current_cfg_node ? &current_cfg_node->ir.operations : &block->ir.operations;
 
 	if (auto *call_inst = llvm::dyn_cast<llvm::CallInst>(&instruction))
 	{
@@ -8382,6 +8382,7 @@ Converter::Impl::build_hull_main(const Vector<llvm::BasicBlock *> &visit_order,
 Vector<llvm::BasicBlock *> Converter::Impl::build_function_bb_visit_order_and_register(
 		llvm::Function *func, CFGNodePool &pool)
 {
+	current_node_pool = &pool;
 	unsigned visit_index = 0;
 	auto bbs = build_function_bb_visit_order(func);
 	for (auto *bb : bbs)
@@ -8631,11 +8632,13 @@ bool Converter::Impl::build_callee_functions(CFGNodePool &pool,
 CFGNode *Converter::Impl::convert_function(const Vector<llvm::BasicBlock *> &visit_order, bool primary_code)
 {
 	bool has_partial_unroll = false;
+	UnorderedMap<CFGNode *, CFGNode *> block_exit_nodes;
 
 	for (auto *bb : visit_order)
 	{
 		auto *meta = bb_map[bb];
 		CFGNode *node = meta->node;
+		current_cfg_node = node;
 		combined_image_sampler_cache.clear();
 		peephole_transformation_cache.clear();
 		memoized = {};
@@ -8681,6 +8684,12 @@ CFGNode *Converter::Impl::convert_function(const Vector<llvm::BasicBlock *> &vis
 		}
 
 		current_bb = nullptr;
+
+		/* Subsequent instructions and the LLVM terminator now live in the
+		 * final synthetic block if an opcode split this original block. */
+		node = current_cfg_node ? current_cfg_node : node;
+		if (node != meta->node)
+			block_exit_nodes[meta->node] = node;
 
 		ags.reset();
 		nvapi.reset();
@@ -8844,6 +8853,45 @@ CFGNode *Converter::Impl::convert_function(const Vector<llvm::BasicBlock *> &vis
 				node->ir.merge_info.continue_block = bb_map[bb->get_continue_bb()]->node;
 		}
 #endif
+		/* Initial CFG edges are registered before instruction lowering. If an
+		 * opcode split this LLVM block, the old edges were moved to the synthetic
+		 * dispatch chain and the final synthetic node now owns the LLVM terminator. */
+		if (node != meta->node)
+		{
+			switch (node->ir.terminator.type)
+			{
+			case Terminator::Type::Branch:
+				if (node->ir.terminator.direct_block)
+					node->add_branch(node->ir.terminator.direct_block);
+				break;
+			case Terminator::Type::Condition:
+				node->add_branch(node->ir.terminator.true_block);
+				node->add_branch(node->ir.terminator.false_block);
+				break;
+			case Terminator::Type::Switch:
+				for (const auto &c : node->ir.terminator.cases)
+					node->add_branch(c.node);
+				break;
+			default:
+				break;
+			}
+		}
+	}
+
+	/* PHIs in LLVM successor blocks name the original predecessor node. Once
+	 * that predecessor has been split, the incoming edge comes from its tail. */
+	for (auto *bb : visit_order)
+	{
+		CFGNode *phi_node = bb_map[bb]->node;
+		for (auto &phi : phi_node->ir.phi)
+		{
+			for (auto &incoming : phi.incoming)
+			{
+				auto itr = block_exit_nodes.find(incoming.block);
+				if (itr != block_exit_nodes.end())
+					incoming.block = itr->second;
+			}
+		}
 	}
 
 	// Rewrite PHI incoming values if we have to.
@@ -8864,6 +8912,8 @@ CFGNode *Converter::Impl::convert_function(const Vector<llvm::BasicBlock *> &vis
 		}
 	}
 
+	current_cfg_node = nullptr;
+	current_block = nullptr;
 	return bb_map[visit_order.front()]->node;
 }
 
