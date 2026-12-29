@@ -314,7 +314,8 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 	bool comparison_sampling = opcode == DXIL::Op::SampleCmp ||
 	                           opcode == DXIL::Op::SampleCmpLevelZero ||
 	                           opcode == DXIL::Op::SampleCmpLevel ||
-	                           opcode == DXIL::Op::SampleCmpBias;
+	                           opcode == DXIL::Op::SampleCmpBias ||
+	                           opcode == DXIL::Op::SampleCmpGrad;
 
 	bool force_explicit_lod = impl.execution_mode_meta.synthesize_dummy_derivatives;
 
@@ -365,7 +366,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		image_ops |= spv::ImageOperandsLodMask;
 	else if (opcode == DXIL::Op::SampleBias || opcode == DXIL::Op::SampleCmpBias)
 		image_ops |= spv::ImageOperandsBiasMask;
-	else if (opcode == DXIL::Op::SampleGrad)
+	else if (opcode == DXIL::Op::SampleGrad || opcode == DXIL::Op::SampleCmpGrad)
 		image_ops |= spv::ImageOperandsGradMask;
 
 	spv::Id offsets[3] = {};
@@ -381,6 +382,10 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 	spv::Id min_lod_argument = 0;
 	unsigned bias_level_argument_index = comparison_sampling ? 11 : 10;
 	unsigned min_lod_argument_index = 11;
+	if (opcode == DXIL::Op::SampleGrad)
+		min_lod_argument_index = 16;
+	else if (opcode == DXIL::Op::SampleCmpGrad)
+		min_lod_argument_index = 17;
 
 	if (opcode == DXIL::Op::Sample)
 		min_lod_argument_index = 10;
@@ -392,7 +397,9 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 	if (sparse)
 		builder.addCapability(spv::CapabilitySparseResidency);
 
-	if (opcode == DXIL::Op::Sample || opcode == DXIL::Op::SampleCmp || opcode == DXIL::Op::SampleBias || opcode == DXIL::Op::SampleCmpBias)
+	if (opcode == DXIL::Op::Sample || opcode == DXIL::Op::SampleCmp ||
+	    opcode == DXIL::Op::SampleBias || opcode == DXIL::Op::SampleCmpBias ||
+	    opcode == DXIL::Op::SampleGrad || opcode == DXIL::Op::SampleCmpGrad)
 	{
 		auto min_lod_argument_value = instruction->getOperand(min_lod_argument_index);
 		if (llvm::isa<llvm::UndefValue>(min_lod_argument_value))
@@ -413,7 +420,8 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 
 	if (force_explicit_lod)
 		bias_level_argument = builder.makeFloatConstant(0.0f);
-	else if (opcode == DXIL::Op::SampleBias || opcode == DXIL::Op::SampleCmpBias || opcode == DXIL::Op::SampleLevel || opcode == DXIL::Op::SampleCmpLevel)
+	else if (opcode == DXIL::Op::SampleBias || opcode == DXIL::Op::SampleCmpBias ||
+	         opcode == DXIL::Op::SampleLevel || opcode == DXIL::Op::SampleCmpLevel)
 		bias_level_argument = impl.get_id_for_value(instruction->getOperand(bias_level_argument_index));
 	else
 		bias_level_argument = builder.makeFloatConstant(0.0f);
@@ -442,6 +450,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 
 	case DXIL::Op::SampleCmpLevel:
 	case DXIL::Op::SampleCmpLevelZero:
+	case DXIL::Op::SampleCmpGrad:
 		spv_op = sparse ? spv::OpImageSparseSampleDrefExplicitLod : spv::OpImageSampleDrefExplicitLod;
 		break;
 
@@ -452,14 +461,15 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 	auto effective_component_type = Converter::Impl::get_effective_typed_resource_type(meta.component_type);
 	spv::Id texel_type = impl.get_type_id(effective_component_type, 1, comparison_sampling ? 1 : 4);
 	spv::Id grad_x = 0, grad_y = 0;
-	if (opcode == DXIL::Op::SampleGrad)
+	if (opcode == DXIL::Op::SampleGrad || opcode == DXIL::Op::SampleCmpGrad)
 	{
+		unsigned gradient_base = opcode == DXIL::Op::SampleCmpGrad ? 11 : 10;
 		spv::Id grad_x_components[3] = {};
 		spv::Id grad_y_components[3] = {};
 		for (unsigned i = 0; i < num_coords; i++)
 		{
-			grad_x_components[i] = impl.get_id_for_value(instruction->getOperand(10 + i));
-			grad_y_components[i] = impl.get_id_for_value(instruction->getOperand(13 + i));
+			grad_x_components[i] = impl.get_id_for_value(instruction->getOperand(gradient_base + i));
+			grad_y_components[i] = impl.get_id_for_value(instruction->getOperand(gradient_base + 3 + i));
 		}
 		grad_x = impl.build_vector(builder.makeFloatType(32), grad_x_components, num_coords);
 		grad_y = impl.build_vector(builder.makeFloatType(32), grad_y_components, num_coords);
@@ -518,8 +528,11 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		}
 		if (!impl.options.bounded_descriptor_heap ||
 				(opcode != DXIL::Op::Sample && opcode != DXIL::Op::SampleBias &&
-				 opcode != DXIL::Op::SampleLevel && opcode != DXIL::Op::SampleGrad) ||
-				comparison_sampling || sparse || grad_rewrite)
+				 opcode != DXIL::Op::SampleLevel && opcode != DXIL::Op::SampleGrad &&
+				 opcode != DXIL::Op::SampleCmp && opcode != DXIL::Op::SampleCmpBias &&
+				 opcode != DXIL::Op::SampleCmpLevel && opcode != DXIL::Op::SampleCmpLevelZero &&
+				 opcode != DXIL::Op::SampleCmpGrad) ||
+				sparse || grad_rewrite)
 		{
 			LOGE("Bounded opaque descriptor fallback currently supports non-sparse Sample, SampleBias, SampleLevel, and SampleGrad only.\n");
 			return false;
@@ -569,6 +582,8 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 			impl.decorate_relaxed_precision(get_composite_element_type(instruction->getType()), slot_sample->id, true);
 			slot_sample->add_id(slot_sampled_image);
 			slot_sample->add_id(impl.build_vector(builder.makeFloatType(32), coord, num_coords_full));
+			if (comparison_sampling)
+				slot_sample->add_id(dref_id);
 			slot_sample->add_literal(image_ops);
 			if (image_ops & (spv::ImageOperandsBiasMask | spv::ImageOperandsLodMask))
 				slot_sample->add_id(bias_level_argument);
@@ -607,8 +622,20 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		}
 
 		auto *target_type = get_composite_element_type(instruction->getType());
-		impl.fixup_load_type_typed(fallback_image_meta.component_type, 4, selected_sample, target_type);
-		impl.rewrite_value(instruction, selected_sample);
+		if (comparison_sampling)
+		{
+			impl.fixup_load_type_typed(fallback_image_meta.component_type, 1, selected_sample, target_type);
+			Operation *splat_op =
+				impl.allocate(spv::OpCompositeConstruct, builder.makeVectorType(impl.get_type_id(target_type), 4));
+			splat_op->add_ids({ selected_sample, selected_sample, selected_sample, selected_sample });
+			impl.add(splat_op);
+			impl.rewrite_value(instruction, splat_op->id);
+		}
+		else
+		{
+			impl.fixup_load_type_typed(fallback_image_meta.component_type, 4, selected_sample, target_type);
+			impl.rewrite_value(instruction, selected_sample);
+		}
 		return true;
 	}
 
