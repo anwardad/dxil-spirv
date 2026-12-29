@@ -546,11 +546,16 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 				return false;
 			}
 
+			LOGI("Bounded SampleLevel slot %u: building sampled image from image=%u sampler=%u.\\n", descriptor_index, slot_image_id, slot_sampler_id);
 			spv::Id slot_sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, false);
+			LOGI("Bounded SampleLevel slot %u: sampled image id=%u.\\n", descriptor_index, slot_sampled_image);
 			Operation *slot_sample = impl.allocate(spv_op, instruction, sample_type);
+			LOGI("Bounded SampleLevel slot %u: sample operation allocated id=%u type=%u.\\n", descriptor_index, slot_sample->id, sample_type);
 			impl.decorate_relaxed_precision(get_composite_element_type(instruction->getType()), slot_sample->id, true);
 			slot_sample->add_id(slot_sampled_image);
+			LOGI("Bounded SampleLevel slot %u: attached sampled image.\\n", descriptor_index);
 			slot_sample->add_id(impl.build_vector(builder.makeFloatType(32), coord, num_coords_full));
+			LOGI("Bounded SampleLevel slot %u: attached coordinates.\\n", descriptor_index);
 			slot_sample->add_literal(image_ops);
 			if (image_ops & (spv::ImageOperandsBiasMask | spv::ImageOperandsLodMask))
 				slot_sample->add_id(bias_level_argument);
