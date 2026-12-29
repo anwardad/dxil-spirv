@@ -489,8 +489,8 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		build_gradient(impl, coord, num_coords, grad_x, grad_y, bias_level_argument, image_ops);
 
 	/* A divergent opaque descriptor handle cannot be selected in SPIR-V on
-	 * legacy Vulkan. In bounded mode, lower a supported SampleLevel operation
-	 * to constant-index samples and select the resulting texel values instead. */
+	 * legacy Vulkan. In bounded mode, lower supported sampling operations to
+	 * constant-index samples and select the resulting texel values instead. */
 	auto sampler_meta = impl.handle_to_resource_meta[sampler_id];
 	bool deferred_image = meta.deferred_sampling_handle;
 	bool deferred_sampler = sampler_meta.deferred_sampling_handle;
@@ -501,11 +501,11 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 			LOGE("Bounded SampleLevel cannot lower two independently divergent opaque handles.\n");
 			return false;
 		}
-		if (!impl.options.bounded_descriptor_heap || opcode != DXIL::Op::SampleLevel ||
-				comparison_sampling || sparse || grad_rewrite ||
-				!(image_ops & spv::ImageOperandsLodMask))
+		if (!impl.options.bounded_descriptor_heap ||
+				(opcode != DXIL::Op::Sample && opcode != DXIL::Op::SampleBias && opcode != DXIL::Op::SampleLevel) ||
+				comparison_sampling || sparse || grad_rewrite)
 		{
-			LOGE("Bounded opaque descriptor fallback currently supports non-sparse SampleLevel only.\n");
+			LOGE("Bounded opaque descriptor fallback currently supports non-sparse Sample, SampleBias, and SampleLevel only.\n");
 			return false;
 		}
 
