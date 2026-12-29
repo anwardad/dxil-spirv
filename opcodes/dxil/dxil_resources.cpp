@@ -1167,7 +1167,7 @@ static spv::Id build_instrumentation_size_query(Converter::Impl &impl,
 }
 
 /* Opaque image and sampler handles can only be rebuilt per descriptor slot
- * when every direct consumer is a supported SampleLevel operation. Be deliberately
+ * when every direct consumer is a supported sampling operation. Be deliberately
  * conservative: do not walk through PHIs, selects, casts, stores, or helper calls,
  * since those can hide non-sampling consumers or merge handles from different origins. */
 static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
@@ -1229,7 +1229,9 @@ static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
 					}
 					uint64_t opcode_value = opcode->getUniqueInteger().getZExtValue();
 					LOGI("Bounded opaque handle consumer %s has DXIL opcode %u.\\n", name.c_str(), unsigned(opcode_value));
-					if (opcode_value != 62)
+					/* Sample, SampleBias, and SampleLevel. Other operations may
+					 * require comparison, gather, or feedback semantics. */
+					if (opcode_value < 60 || opcode_value > 62)
 						return false;
 				}
 			}
