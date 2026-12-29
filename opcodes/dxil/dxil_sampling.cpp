@@ -1819,26 +1819,66 @@ bool emit_texture_store_instruction_dispatch(Converter::Impl &impl, const llvm::
 	// Ignore write mask. We cannot do anything meaningful about it.
 	// The write mask must cover all components in the image, and there is no "sliced write" support for typed resources.
 
-	Operation *op = impl.allocate(spv::OpImageWrite);
-
-	op->add_id(image_id);
-	op->add_id(impl.build_vector(builder.makeUintType(32), coord, num_coords_full));
-
+	spv::Id coord_id = impl.build_vector(builder.makeUintType(32), coord, num_coords_full);
 	spv::Id store_id = impl.build_vector(impl.get_type_id(instruction->getOperand(5)->getType()), write_values, 4);
 	store_id = impl.fixup_store_type_typed(meta.component_type, 4, store_id, instruction->getOperand(5)->getType());
-	op->add_id(store_id);
 	builder.addCapability(spv::CapabilityStorageImageWriteWithoutFormat);
 
+	spv::Id sample_id = multi_sampled ? impl.get_id_for_value(instruction->getOperand(10)) : 0;
 	if (multi_sampled)
-	{
-		spv::Id sample_id = impl.get_id_for_value(instruction->getOperand(10));
-		op->add_literal(spv::ImageOperandsSampleMask);
-		op->add_id(sample_id);
 		builder.addCapability(spv::CapabilityStorageImageMultisample);
+
+	/* A divergent UAV image handle is handled with a switch so each invocation
+	 * writes to exactly one constant-index image descriptor. The coordinate and
+	 * value are computed before the switch and dominate every case. */
+	if (meta.deferred_sampling_handle)
+	{
+		if (!impl.options.bounded_descriptor_heap || !meta.descriptor_index_id)
+		{
+			LOGE("Bounded TextureStore fallback is missing its descriptor index or option.\\n");
+			return false;
+		}
+
+		auto fallback_meta = meta;
+		Vector<CFGNode *> case_nodes;
+		CFGNode *merge_node = nullptr;
+		if (!begin_bounded_sampling_dispatch(impl, fallback_meta.descriptor_index_id, case_nodes, merge_node))
+			return false;
+
+		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		{
+			CFGNode *case_node = case_nodes[descriptor_index];
+			impl.current_cfg_node = case_node;
+			impl.current_block = &case_node->ir.operations;
+
+			spv::Id slot_image_id = image_id;
+			if (!build_bounded_constant_index_resource_handle(impl, fallback_meta, descriptor_index, &slot_image_id))
+				return false;
+
+			Operation *slot_store = impl.allocate(spv::OpImageWrite);
+			slot_store->add_ids({ slot_image_id, coord_id, store_id });
+			if (multi_sampled)
+			{
+				slot_store->add_literal(spv::ImageOperandsSampleMask);
+				slot_store->add_id(sample_id);
+			}
+			add_vkmm_access_qualifiers(impl, slot_store, fallback_meta.vkmm);
+			impl.add(slot_store, fallback_meta.rov);
+		}
+
+		impl.current_cfg_node = merge_node;
+		impl.current_block = &merge_node->ir.operations;
+		return true;
 	}
 
+	Operation *op = impl.allocate(spv::OpImageWrite);
+	op->add_ids({ image_id, coord_id, store_id });
+	if (multi_sampled)
+	{
+		op->add_literal(spv::ImageOperandsSampleMask);
+		op->add_id(sample_id);
+	}
 	add_vkmm_access_qualifiers(impl, op, meta.vkmm);
-
 	impl.add(op, meta.rov);
 	return true;
 }
