@@ -629,6 +629,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 			PHI result_phi = {};
 			result_phi.id = impl.get_id_for_value(instruction);
 			result_phi.type_id = impl.get_type_id(instruction->getType());
+			impl.decorate_relaxed_precision(get_composite_element_type(instruction->getType()), result_phi.id, true);
 			result_phi.incoming.reserve(256);
 			auto *target_type = get_composite_element_type(instruction->getType());
 
