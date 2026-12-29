@@ -40,10 +40,10 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
                 assembly = assembly_file.read()
             has_switch = "OpSwitch" in assembly
             if has_switch != expect_switch:
-                sys.stderr.write("Unexpected bounded sampling control-flow lowering for %s.\\n" % filename)
+                sys.stderr.write("Unexpected bounded sampling control-flow lowering for %s.\n" % filename)
                 raise SystemExit(1)
             if expect_switch and "OpPhi" not in assembly:
-                sys.stderr.write("Expected OpPhi result merge for bounded sampling case %s.\\n" % filename)
+                sys.stderr.write("Expected OpPhi result merge for bounded sampling case %s.\n" % filename)
                 raise SystemExit(1)
     else:
         expected = "Bounded descriptor heap mode cannot lower this non-uniform resource type."
