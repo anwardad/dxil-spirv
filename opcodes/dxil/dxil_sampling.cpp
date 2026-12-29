@@ -655,7 +655,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 						!build_bounded_constant_index_resource_handle(impl, fallback_sampler_meta, descriptor_index, &slot_sampler_id))
 					return false;
 
-				spv::Id slot_sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, false);
+				spv::Id slot_sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, comparison_sampling);
 				Operation *slot_sample = impl.allocate(spv_op, sample_type);
 				impl.decorate_relaxed_precision(target_type, slot_sample->id, true);
 				slot_sample->add_id(slot_sampled_image);
@@ -714,7 +714,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 				if (deferred_sampler && !build_bounded_constant_index_resource_handle(impl, fallback_sampler_meta, descriptor_index, &slot_sampler_id))
 					return false;
 
-				spv::Id sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, false);
+				spv::Id sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, comparison_sampling);
 				Operation *slot_sample = impl.allocate(spv_op, sample_type);
 				impl.decorate_relaxed_precision(get_composite_element_type(instruction->getType()), slot_sample->id, true);
 				slot_sample->add_id(sampled_image);
