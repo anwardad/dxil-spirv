@@ -1517,7 +1517,7 @@ bool emit_texture_gather_instruction(bool compare, bool raw, Converter::Impl &im
 
 	spv::Id image_id = impl.get_id_for_value(instruction->getOperand(1));
 	spv::Id sampler_id = impl.get_id_for_value(instruction->getOperand(2));
-	spv::Id combined_image_sampler_id = impl.build_sampled_image(image_id, sampler_id, compare);
+	spv::Id combined_image_sampler_id = 0;
 	const auto &meta = impl.handle_to_resource_meta[image_id];
 
 	uint32_t num_coords_full = 0, num_coords = 0;
@@ -1571,6 +1571,70 @@ bool emit_texture_gather_instruction(bool compare, bool raw, Converter::Impl &im
 		sample_type = texel_type;
 
 	bool raw_gather64 = raw && get_composite_element_type(instruction->getType())->getIntegerBitWidth() == 64;
+
+	auto image_meta = impl.handle_to_resource_meta[image_id];
+	auto sampler_meta = impl.handle_to_resource_meta[sampler_id];
+	if (image_meta.deferred_sampling_handle || sampler_meta.deferred_sampling_handle)
+	{
+		if (!impl.options.bounded_descriptor_heap || sparse || raw || raw_gather64)
+		{
+			LOGE("Bounded descriptor fallback does not support this sparse/raw gather operation.\n");
+			return false;
+		}
+		if (image_meta.deferred_sampling_handle && sampler_meta.deferred_sampling_handle)
+		{
+			LOGE("Bounded gather fallback cannot lower two independently divergent opaque handles.\n");
+			return false;
+		}
+
+		spv::Id descriptor_index_id = image_meta.deferred_sampling_handle ?
+				image_meta.descriptor_index_id : sampler_meta.descriptor_index_id;
+		if (!descriptor_index_id)
+			return false;
+
+		spv::Id selected_gather = 0;
+		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		{
+			spv::Id slot_image_id = image_id;
+			spv::Id slot_sampler_id = sampler_id;
+			if (image_meta.deferred_sampling_handle &&
+					!build_bounded_constant_index_resource_handle(impl, image_meta, descriptor_index, &slot_image_id))
+				return false;
+			if (sampler_meta.deferred_sampling_handle &&
+					!build_bounded_constant_index_resource_handle(impl, sampler_meta, descriptor_index, &slot_sampler_id))
+				return false;
+
+			spv::Id slot_sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, compare);
+			Operation *slot_gather = impl.allocate(compare ? spv::OpImageDrefGather : spv::OpImageGather, sample_type);
+			impl.decorate_relaxed_precision(get_composite_element_type(instruction->getType()), slot_gather->id, true);
+			slot_gather->add_ids({ slot_sampled_image, coord_id, aux_id });
+			if (image_flags)
+			{
+				slot_gather->add_literal(image_flags);
+				slot_gather->add_id(build_texel_offset_vector(impl, offsets, num_coords, image_flags, true));
+			}
+			impl.add(slot_gather);
+
+			if (descriptor_index == 0)
+				selected_gather = slot_gather->id;
+			else
+			{
+				Operation *matches_slot = impl.allocate(spv::OpIEqual, builder.makeBoolType());
+				matches_slot->add_ids({ descriptor_index_id, builder.makeUintConstant(descriptor_index) });
+				impl.add(matches_slot);
+				Operation *select_gather = impl.allocate(spv::OpSelect, sample_type);
+				select_gather->add_ids({ matches_slot->id, slot_gather->id, selected_gather });
+				impl.add(select_gather);
+				selected_gather = select_gather->id;
+			}
+		}
+		impl.fixup_load_type_typed(meta.component_type, 4, selected_gather,
+		                           get_composite_element_type(instruction->getType()));
+		impl.rewrite_value(instruction, selected_gather);
+		return true;
+	}
+
+	combined_image_sampler_id = impl.build_sampled_image(image_id, sampler_id, compare);
 
 	spv::Op opcode;
 	if (compare)
