@@ -934,6 +934,96 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 	else
 		sample_type = texel_type;
 
+	/* Lower divergent opaque handles before combining them. Legacy Vulkan
+	 * cannot select an opaque image/sampler value, so sample each constant
+	 * descriptor slot and select the numeric result instead. */
+	auto sampler_meta = impl.handle_to_resource_meta[sampler_id];
+	bool deferred_image = meta.deferred_sampling_handle;
+	bool deferred_sampler = sampler_meta.deferred_sampling_handle;
+	if (deferred_image || deferred_sampler)
+	{
+		if (!impl.options.bounded_descriptor_heap || sparse)
+		{
+			LOGE("Bounded SampleGrad fallback does not support sparse sampling.\\n");
+			return false;
+		}
+		if (deferred_image && deferred_sampler)
+		{
+			LOGE("Bounded SampleGrad fallback cannot lower two independently divergent opaque handles.\\n");
+			return false;
+		}
+		auto fallback_image_meta = meta;
+		auto fallback_sampler_meta = sampler_meta;
+		spv::Id descriptor_index_id = deferred_image ?
+				fallback_image_meta.descriptor_index_id : fallback_sampler_meta.descriptor_index_id;
+		if (!descriptor_index_id)
+			return false;
+
+		spv::Id dref_id = comparison_sampling ? impl.get_id_for_value(instruction->getOperand(10)) : 0;
+		spv::Id selected_sample = 0;
+		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		{
+			spv::Id slot_image_id = image_id;
+			spv::Id slot_sampler_id = sampler_id;
+			if (deferred_image && !build_bounded_constant_index_resource_handle(impl, fallback_image_meta, descriptor_index, &slot_image_id))
+				return false;
+			if (deferred_sampler && !build_bounded_constant_index_resource_handle(impl, fallback_sampler_meta, descriptor_index, &slot_sampler_id))
+				return false;
+
+			spv::Id sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, comparison_sampling);
+			spv::Op sample_opcode;
+			if (comparison_sampling)
+				sample_opcode = bias_id ? spv::OpImageSampleDrefImplicitLod : spv::OpImageSampleDrefExplicitLod;
+			else
+				sample_opcode = bias_id ? spv::OpImageSampleImplicitLod : spv::OpImageSampleExplicitLod;
+			Operation *slot_sample = impl.allocate(sample_opcode, sample_type);
+			slot_sample->add_id(sampled_image);
+			slot_sample->add_id(impl.build_vector(builder.makeFloatType(32), coord, num_coords_full));
+			if (dref_id)
+				slot_sample->add_id(dref_id);
+			slot_sample->add_literal(image_ops);
+			if (image_ops & spv::ImageOperandsGradMask)
+			{
+				slot_sample->add_id(impl.build_vector(builder.makeFloatType(32), grad_x, num_coords));
+				slot_sample->add_id(impl.build_vector(builder.makeFloatType(32), grad_y, num_coords));
+			}
+			else if (image_ops & spv::ImageOperandsBiasMask)
+				slot_sample->add_id(bias_id);
+			if (image_ops & spv::ImageOperandsMinLodMask)
+				slot_sample->add_id(aux_argument);
+			impl.add(slot_sample);
+
+			if (!descriptor_index)
+				selected_sample = slot_sample->id;
+			else
+			{
+				Operation *matches_slot = impl.allocate(spv::OpIEqual, builder.makeBoolType());
+				matches_slot->add_ids({ descriptor_index_id, builder.makeUintConstant(descriptor_index) });
+				impl.add(matches_slot);
+				Operation *select_sample = impl.allocate(spv::OpSelect, sample_type);
+				select_sample->add_ids({ matches_slot->id, slot_sample->id, selected_sample });
+				impl.add(select_sample);
+				selected_sample = select_sample->id;
+			}
+		}
+		if (comparison_sampling)
+		{
+			spv::Id loaded_id = selected_sample;
+			auto tmp = meta.component_type;
+			impl.fixup_load_type_typed(tmp, 1, loaded_id, get_composite_element_type(instruction->getType()));
+			Operation *splat_op = impl.allocate(spv::OpCompositeConstruct,
+					builder.makeVectorType(impl.get_type_id(get_composite_element_type(instruction->getType())), 4));
+			splat_op->add_ids({ loaded_id, loaded_id, loaded_id, loaded_id });
+			impl.add(splat_op);
+			impl.rewrite_value(instruction, splat_op->id);
+		}
+		else
+			impl.fixup_load_type_typed(meta.component_type, 4, selected_sample, get_composite_element_type(instruction->getType()));
+		return true;
+	}
+
+	combined_image_sampler_id = impl.build_sampled_image(image_id, sampler_id, comparison_sampling);
+
 	spv::Id dref_id = 0;
 	spv::Op spv_op;
 	if (comparison_sampling)
