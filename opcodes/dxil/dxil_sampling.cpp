@@ -32,6 +32,8 @@
 #include "node_pool.hpp"
 #include "dxil_ags.hpp"
 
+#include <utility>
+
 namespace dxil_spv
 {
 bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
