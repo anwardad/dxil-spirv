@@ -2125,9 +2125,24 @@ bool emit_texture_gather_instruction(bool compare, bool raw, Converter::Impl &im
 		if (!descriptor_index_id)
 			return false;
 
-		spv::Id selected_gather = 0;
+		Vector<CFGNode *> case_nodes;
+		CFGNode *merge_node = nullptr;
+		if (!begin_bounded_sampling_dispatch(impl, descriptor_index_id, case_nodes, merge_node))
+			return false;
+
+		PHI result_phi = {};
+		result_phi.id = impl.get_id_for_value(instruction);
+		auto *target_type = get_composite_element_type(instruction->getType());
+		result_phi.type_id = builder.makeVectorType(impl.get_type_id(target_type), 4);
+		impl.decorate_relaxed_precision(target_type, result_phi.id, true);
+		result_phi.incoming.reserve(256);
+
 		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
 		{
+			CFGNode *case_node = case_nodes[descriptor_index];
+			impl.current_cfg_node = case_node;
+			impl.current_block = &case_node->ir.operations;
+
 			spv::Id slot_image_id = image_id;
 			spv::Id slot_sampler_id = sampler_id;
 			if (image_meta.deferred_sampling_handle &&
@@ -2139,7 +2154,7 @@ bool emit_texture_gather_instruction(bool compare, bool raw, Converter::Impl &im
 
 			spv::Id slot_sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, compare);
 			Operation *slot_gather = impl.allocate(compare ? spv::OpImageDrefGather : spv::OpImageGather, sample_type);
-			impl.decorate_relaxed_precision(get_composite_element_type(instruction->getType()), slot_gather->id, true);
+			impl.decorate_relaxed_precision(target_type, slot_gather->id, true);
 			slot_gather->add_ids({ slot_sampled_image, coord_id, aux_id });
 			if (image_flags)
 			{
@@ -2148,22 +2163,19 @@ bool emit_texture_gather_instruction(bool compare, bool raw, Converter::Impl &im
 			}
 			impl.add(slot_gather);
 
-			if (descriptor_index == 0)
-				selected_gather = slot_gather->id;
-			else
-			{
-				Operation *matches_slot = impl.allocate(spv::OpIEqual, builder.makeBoolType());
-				matches_slot->add_ids({ descriptor_index_id, builder.makeUintConstant(descriptor_index) });
-				impl.add(matches_slot);
-				Operation *select_gather = impl.allocate(spv::OpSelect, sample_type);
-				select_gather->add_ids({ matches_slot->id, slot_gather->id, selected_gather });
-				impl.add(select_gather);
-				selected_gather = select_gather->id;
-			}
+			spv::Id case_result_id = slot_gather->id;
+			auto component_type = image_meta.component_type;
+			impl.fixup_load_type_typed(component_type, 4, case_result_id, target_type);
+
+			IncomingValue incoming = {};
+			incoming.block = case_node;
+			incoming.id = case_result_id;
+			result_phi.incoming.push_back(incoming);
 		}
-		impl.fixup_load_type_typed(meta.component_type, 4, selected_gather,
-		                           get_composite_element_type(instruction->getType()));
-		impl.rewrite_value(instruction, selected_gather);
+
+		merge_node->ir.phi.push_back(std::move(result_phi));
+		impl.current_cfg_node = merge_node;
+		impl.current_block = &merge_node->ir.operations;
 		return true;
 	}
 
