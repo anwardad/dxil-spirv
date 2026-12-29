@@ -1229,9 +1229,9 @@ static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
 					}
 					uint64_t opcode_value = opcode->getUniqueInteger().getZExtValue();
 					LOGI("Bounded opaque handle consumer %s has DXIL opcode %u.\\n", name.c_str(), unsigned(opcode_value));
-					/* Sample, SampleBias, SampleLevel, and SampleGrad. Other
-					 * operations may require comparison, gather, or feedback semantics. */
-					if (opcode_value < 60 || opcode_value > 63)
+					/* Sampling operations with dedicated lowering in dxil_sampling.cpp. */
+					if (!((opcode_value >= 60 && opcode_value <= 65) ||
+					      opcode_value == 224 || opcode_value == 254 || opcode_value == 255))
 						return false;
 				}
 			}
