@@ -516,7 +516,13 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		spv::Id descriptor_index_id = deferred_image ?
 				fallback_image_meta.descriptor_index_id : fallback_sampler_meta.descriptor_index_id;
 		if (!descriptor_index_id)
+		{
+			LOGE("Bounded SampleLevel fallback failed: saved descriptor index ID is missing (image=%u sampler=%u).\n",
+			     fallback_image_meta.descriptor_index_id, fallback_sampler_meta.descriptor_index_id);
 			return false;
+		}
+		LOGI("Bounded SampleLevel fallback: deferred image=%u sampler=%u descriptor_index_id=%u.\n",
+		     deferred_image, deferred_sampler, descriptor_index_id);
 
 		spv::Id selected_sample = 0;
 		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
@@ -525,10 +531,20 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 			spv::Id slot_sampler_id = sampler_id;
 			if (deferred_image &&
 					!build_bounded_constant_index_resource_handle(impl, fallback_image_meta, descriptor_index, &slot_image_id))
+			{
+				LOGE("Bounded SampleLevel fallback failed to reload texture descriptor slot %u (var=%u, bindless=%u, storage=%u).\n",
+				     descriptor_index, fallback_image_meta.reference.var_id,
+				     fallback_image_meta.reference.bindless, unsigned(fallback_image_meta.storage));
 				return false;
+			}
 			if (deferred_sampler &&
 					!build_bounded_constant_index_resource_handle(impl, fallback_sampler_meta, descriptor_index, &slot_sampler_id))
+			{
+				LOGE("Bounded SampleLevel fallback failed to reload sampler descriptor slot %u (var=%u, bindless=%u, storage=%u).\n",
+				     descriptor_index, fallback_sampler_meta.reference.var_id,
+				     fallback_sampler_meta.reference.bindless, unsigned(fallback_sampler_meta.storage));
 				return false;
+			}
 
 			spv::Id slot_sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, false);
 			Operation *slot_sample = impl.allocate(spv_op, instruction, sample_type);
