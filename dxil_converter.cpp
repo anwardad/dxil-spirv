@@ -8831,16 +8831,17 @@ CFGNode *Converter::Impl::convert_function(const Vector<llvm::BasicBlock *> &vis
 		}
 
 #ifdef HAVE_LLVMBC
-		// Structured merge information belongs to the original LLVM header,
-		// even when instruction lowering split its operations into helper blocks.
+		// Selection constructs terminate at the final block containing the original
+		// conditional branch. Loop constructs retain the original entry header,
+		// which remains the target of back-edges after any instruction splitting.
 		CFGNode *header_node = meta->node;
 		if (bb->get_merge() == llvm::BasicBlock::Merge::Selection)
 		{
-			header_node->ir.merge_info.merge_type = MergeType::Selection;
+			node->ir.merge_info.merge_type = MergeType::Selection;
 
 			// Assume both paths can return or break, leaving the merge unreachable.
 			if (bb->get_merge_bb() && bb_map.count(bb->get_merge_bb()))
-				header_node->ir.merge_info.merge_block = bb_map[bb->get_merge_bb()]->node;
+				node->ir.merge_info.merge_block = bb_map[bb->get_merge_bb()]->node;
 		}
 		else if (bb->get_merge() == llvm::BasicBlock::Merge::Loop)
 		{
