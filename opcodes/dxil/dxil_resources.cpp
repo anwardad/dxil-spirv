@@ -1229,10 +1229,13 @@ static bool resource_handle_used_only_for_sampling(const llvm::CallInst *handle,
 					}
 					uint64_t opcode_value = opcode->getUniqueInteger().getZExtValue();
 					LOGI("Bounded opaque handle consumer %s has DXIL opcode %u.\\n", name.c_str(), unsigned(opcode_value));
-					/* Sampling operations with dedicated lowering in dxil_sampling.cpp. */
-					if (!((opcode_value >= 60 && opcode_value <= 65) ||
-					      opcode_value == 73 || opcode_value == 74 ||
-					      opcode_value == 224 || opcode_value == 254 || opcode_value == 255))
+					/* Sampling operations and TextureLoad have dedicated bounded
+					 * lowering paths which rebuild opaque handles per descriptor slot. */
+					bool supported_sampling = (opcode_value >= 60 && opcode_value <= 65) ||
+							opcode_value == 73 || opcode_value == 74 ||
+							opcode_value == 224 || opcode_value == 254 || opcode_value == 255;
+					bool supported_texture_load = opcode_value == 66 && operand_index == 1;
+					if (!supported_sampling && !supported_texture_load)
 						return false;
 				}
 			}
