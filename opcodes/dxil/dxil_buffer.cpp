@@ -2014,11 +2014,8 @@ bool emit_atomic_binop_instruction(Converter::Impl &impl, const llvm::CallInst *
 	if (width == RawWidth::B64)
 		builder.addCapability(spv::CapabilityInt64Atomics);
 
-	DXIL::ComponentType component_type;
-	spv::Id counter_ptr_id = emit_atomic_access_chain(impl, meta, width, image_id, coord, component_type);
-
-	if (meta.non_uniform)
-		builder.addDecoration(counter_ptr_id, spv::DecorationNonUniformEXT);
+	DXIL::ComponentType component_type = meta.deferred_sampling_handle ?
+		meta.component_type : DXIL::ComponentType::Invalid;
 
 	spv::Op opcode;
 
@@ -2150,6 +2147,10 @@ bool emit_atomic_binop_instruction(Converter::Impl &impl, const llvm::CallInst *
 		impl.current_block = &merge_node->ir.operations;
 		return true;
 	}
+
+	spv::Id counter_ptr_id = emit_atomic_access_chain(impl, meta, width, image_id, coord, component_type);
+	if (meta.non_uniform)
+		builder.addDecoration(counter_ptr_id, spv::DecorationNonUniformEXT);
 
 	Operation *op;
 
