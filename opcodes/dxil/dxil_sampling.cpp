@@ -1239,24 +1239,42 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 			LOGE("Bounded SampleGrad fallback does not support sparse sampling.\n");
 			return false;
 		}
-		if (deferred_image && deferred_sampler &&
-		    (!meta.descriptor_index_value || meta.descriptor_index_value != sampler_meta.descriptor_index_value))
-		{
-			LOGE("Bounded SampleGrad fallback cannot lower two independently divergent opaque handles.\n");
-			return false;
-		}
+		bool independent_indices = deferred_image && deferred_sampler &&
+				(!meta.descriptor_index_value || meta.descriptor_index_value != sampler_meta.descriptor_index_value);
 		auto fallback_image_meta = meta;
 		auto fallback_sampler_meta = sampler_meta;
-		spv::Id descriptor_index_id = deferred_image ?
-				fallback_image_meta.descriptor_index_id : fallback_sampler_meta.descriptor_index_id;
-		if (!descriptor_index_id)
+		uint32_t image_descriptor_count = 0;
+		uint32_t sampler_descriptor_count = 0;
+		uint32_t descriptor_count = 0;
+		spv::Id descriptor_index_id = 0;
+		if (independent_indices)
+		{
+			image_descriptor_count = get_bounded_descriptor_array_count(
+					impl, fallback_image_meta.reference.var_id);
+			sampler_descriptor_count = get_bounded_descriptor_array_count(
+					impl, fallback_sampler_meta.reference.var_id);
+			if (!image_descriptor_count || !sampler_descriptor_count ||
+			    image_descriptor_count > 256 / sampler_descriptor_count)
+			{
+				LOGE("Bounded independent SampleGrad texture/sampler descriptor product is invalid or exceeds 256 slots.\\n");
+				return false;
+			}
+			descriptor_count = image_descriptor_count * sampler_descriptor_count;
+			descriptor_index_id = build_bounded_combined_sampling_index(
+					impl, fallback_image_meta.descriptor_index_id, image_descriptor_count,
+					fallback_sampler_meta.descriptor_index_id, sampler_descriptor_count);
+		}
+		else
+		{
+			descriptor_index_id = deferred_image ?
+					fallback_image_meta.descriptor_index_id : fallback_sampler_meta.descriptor_index_id;
+			descriptor_count = get_bounded_sampling_descriptor_count(
+					impl, fallback_image_meta, fallback_sampler_meta, deferred_image, deferred_sampler);
+			if (deferred_image && deferred_sampler)
+				descriptor_index_id = clamp_bounded_descriptor_index(impl, descriptor_index_id, descriptor_count);
+		}
+		if (!descriptor_index_id || !descriptor_count)
 			return false;
-		const uint32_t descriptor_count = get_bounded_sampling_descriptor_count(
-				impl, fallback_image_meta, fallback_sampler_meta, deferred_image, deferred_sampler);
-		if (!descriptor_count)
-			return false;
-		if (deferred_image && deferred_sampler)
-			descriptor_index_id = clamp_bounded_descriptor_index(impl, descriptor_index_id, descriptor_count);
 
 		spv::Id dref_id = comparison_sampling ? impl.get_id_for_value(instruction->getOperand(10)) : 0;
 		auto *target_type = get_composite_element_type(instruction->getType());
@@ -1281,11 +1299,15 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 				impl.current_cfg_node = case_node;
 				impl.current_block = &case_node->ir.operations;
 
+				uint32_t image_slot = independent_indices
+						? descriptor_index / sampler_descriptor_count : descriptor_index;
+				uint32_t sampler_slot = independent_indices
+						? descriptor_index % sampler_descriptor_count : descriptor_index;
 				spv::Id slot_image_id = image_id;
 				spv::Id slot_sampler_id = sampler_id;
-				if (deferred_image && !build_bounded_constant_index_resource_handle(impl, fallback_image_meta, descriptor_index, &slot_image_id))
+				if (deferred_image && !build_bounded_constant_index_resource_handle(impl, fallback_image_meta, image_slot, &slot_image_id))
 					return false;
-				if (deferred_sampler && !build_bounded_constant_index_resource_handle(impl, fallback_sampler_meta, descriptor_index, &slot_sampler_id))
+				if (deferred_sampler && !build_bounded_constant_index_resource_handle(impl, fallback_sampler_meta, sampler_slot, &slot_sampler_id))
 					return false;
 
 				spv::Id sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, comparison_sampling);
@@ -1335,11 +1357,15 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 			spv::Id selected_sample = 0;
 			for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 			{
+				uint32_t image_slot = independent_indices
+						? descriptor_index / sampler_descriptor_count : descriptor_index;
+				uint32_t sampler_slot = independent_indices
+						? descriptor_index % sampler_descriptor_count : descriptor_index;
 				spv::Id slot_image_id = image_id;
 				spv::Id slot_sampler_id = sampler_id;
-				if (deferred_image && !build_bounded_constant_index_resource_handle(impl, fallback_image_meta, descriptor_index, &slot_image_id))
+				if (deferred_image && !build_bounded_constant_index_resource_handle(impl, fallback_image_meta, image_slot, &slot_image_id))
 					return false;
-				if (deferred_sampler && !build_bounded_constant_index_resource_handle(impl, fallback_sampler_meta, descriptor_index, &slot_sampler_id))
+				if (deferred_sampler && !build_bounded_constant_index_resource_handle(impl, fallback_sampler_meta, sampler_slot, &slot_sampler_id))
 					return false;
 
 				spv::Id sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, comparison_sampling);
