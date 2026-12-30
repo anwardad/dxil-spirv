@@ -36,6 +36,23 @@
 
 namespace dxil_spv
 {
+static uint32_t get_bounded_sampling_descriptor_count(
+        Converter::Impl &impl, const Converter::Impl::ResourceMeta &image_meta,
+        const Converter::Impl::ResourceMeta &sampler_meta,
+        bool deferred_image, bool deferred_sampler)
+{
+	uint32_t descriptor_count = 0;
+	if (deferred_image)
+		descriptor_count = get_bounded_descriptor_array_count(impl, image_meta.reference.var_id);
+	if (deferred_sampler)
+	{
+		uint32_t sampler_count = get_bounded_descriptor_array_count(impl, sampler_meta.reference.var_id);
+		if (!descriptor_count || sampler_count < descriptor_count)
+			descriptor_count = sampler_count;
+	}
+	return descriptor_count;
+}
+
 bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
                                                   const Converter::Impl::ResourceMeta &meta,
                                                   uint32_t descriptor_index, spv::Id *handle_id);
@@ -48,9 +65,11 @@ namespace dxil_spv
  * exactly one constant-index opaque-handle load and one texture operation.
  * The merge PHI carries the selected numeric result back to normal lowering. */
 static bool begin_bounded_sampling_dispatch(Converter::Impl &impl, spv::Id descriptor_index_id,
+                                            uint32_t descriptor_count,
                                             Vector<CFGNode *> &case_nodes, CFGNode *&merge_node)
 {
-	if (!impl.current_node_pool || !impl.current_cfg_node || !impl.current_block || !descriptor_index_id)
+	if (!impl.current_node_pool || !impl.current_cfg_node || !impl.current_block ||
+	    !descriptor_index_id || !descriptor_count || descriptor_count > 256)
 	{
 		LOGE("Bounded sampling dispatch cannot access the active CFG node pool.\n");
 		return false;
@@ -76,8 +95,8 @@ static bool begin_bounded_sampling_dispatch(Converter::Impl &impl, spv::Id descr
 	dispatch_node->ir.terminator.conditional_id = descriptor_index_id;
 
 	case_nodes.clear();
-	case_nodes.reserve(256);
-	for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+	case_nodes.reserve(descriptor_count);
+	for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 		case_nodes.push_back(impl.current_node_pool->create_node());
 
 	Terminator::Case default_case = {};
@@ -86,7 +105,7 @@ static bool begin_bounded_sampling_dispatch(Converter::Impl &impl, spv::Id descr
 	dispatch_node->ir.terminator.cases.push_back(default_case);
 	dispatch_node->add_branch(case_nodes[0]);
 
-	for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+	for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 	{
 		CFGNode *case_node = case_nodes[descriptor_index];
 		case_node->ir.terminator.type = Terminator::Type::Branch;
@@ -677,6 +696,10 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		}
 		LOGI("Bounded sampling fallback: deferred image=%u sampler=%u descriptor_index_id=%u.\n",
 		     deferred_image, deferred_sampler, descriptor_index_id);
+		const uint32_t descriptor_count = get_bounded_sampling_descriptor_count(
+				impl, fallback_image_meta, fallback_sampler_meta, deferred_image, deferred_sampler);
+		if (!descriptor_count)
+			return false;
 
 		bool explicit_lod_sampling = spv_op == spv::OpImageSampleExplicitLod ||
 		                             spv_op == spv::OpImageSampleDrefExplicitLod;
@@ -692,17 +715,17 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		{
 			Vector<CFGNode *> case_nodes;
 			CFGNode *merge_node = nullptr;
-			if (!begin_bounded_sampling_dispatch(impl, descriptor_index_id, case_nodes, merge_node))
+			if (!begin_bounded_sampling_dispatch(impl, descriptor_index_id, descriptor_count, case_nodes, merge_node))
 				return false;
 
 			PHI result_phi = {};
 			result_phi.id = impl.get_id_for_value(instruction);
 			result_phi.type_id = builder.makeVectorType(impl.get_type_id(get_composite_element_type(instruction->getType())), 4);
 			impl.decorate_relaxed_precision(get_composite_element_type(instruction->getType()), result_phi.id, true);
-			result_phi.incoming.reserve(256);
+			result_phi.incoming.reserve(descriptor_count);
 			auto *target_type = get_composite_element_type(instruction->getType());
 
-			for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+			for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 			{
 				CFGNode *case_node = case_nodes[descriptor_index];
 				impl.current_cfg_node = case_node;
@@ -767,7 +790,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 			/* Implicit derivatives must execute before any divergent branch.
 			 * Preserve the original straight-line sample/select fallback here. */
 			spv::Id selected_sample = 0;
-			for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+			for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 			{
 				spv::Id slot_image_id = image_id;
 				spv::Id slot_sampler_id = sampler_id;
@@ -1148,6 +1171,10 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 				fallback_image_meta.descriptor_index_id : fallback_sampler_meta.descriptor_index_id;
 		if (!descriptor_index_id)
 			return false;
+		const uint32_t descriptor_count = get_bounded_sampling_descriptor_count(
+				impl, fallback_image_meta, fallback_sampler_meta, deferred_image, deferred_sampler);
+		if (!descriptor_count)
+			return false;
 
 		spv::Id dref_id = comparison_sampling ? impl.get_id_for_value(instruction->getOperand(10)) : 0;
 		auto *target_type = get_composite_element_type(instruction->getType());
@@ -1156,7 +1183,7 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 			/* Explicit-gradient sampling is valid in divergent control flow. */
 			Vector<CFGNode *> case_nodes;
 			CFGNode *merge_node = nullptr;
-			if (!begin_bounded_sampling_dispatch(impl, descriptor_index_id, case_nodes, merge_node))
+			if (!begin_bounded_sampling_dispatch(impl, descriptor_index_id, descriptor_count, case_nodes, merge_node))
 				return false;
 
 			PHI result_phi = {};
@@ -1164,9 +1191,9 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 			result_phi.type_id = builder.makeVectorType(impl.get_type_id(get_composite_element_type(instruction->getType())), 4);
 			auto *target_type = get_composite_element_type(instruction->getType());
 			impl.decorate_relaxed_precision(target_type, result_phi.id, true);
-			result_phi.incoming.reserve(256);
+			result_phi.incoming.reserve(descriptor_count);
 
-			for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+			for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 			{
 				CFGNode *case_node = case_nodes[descriptor_index];
 				impl.current_cfg_node = case_node;
@@ -1224,7 +1251,7 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 		{
 			/* Bias lowering uses implicit LOD; keep all samples in uniform flow. */
 			spv::Id selected_sample = 0;
-			for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+			for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 			{
 				spv::Id slot_image_id = image_id;
 				spv::Id slot_sampler_id = sampler_id;
@@ -1467,9 +1494,13 @@ bool emit_texture_load_instruction(Converter::Impl &impl, const llvm::CallInst *
 			return false;
 		}
 
+		const uint32_t descriptor_count =
+				get_bounded_descriptor_array_count(impl, fallback_meta.reference.var_id);
+		if (!descriptor_count)
+			return false;
 		Vector<CFGNode *> case_nodes;
 		CFGNode *merge_node = nullptr;
-		if (!begin_bounded_sampling_dispatch(impl, descriptor_index_id, case_nodes, merge_node))
+		if (!begin_bounded_sampling_dispatch(impl, descriptor_index_id, descriptor_count, case_nodes, merge_node))
 			return false;
 
 		PHI result_phi = {};
@@ -1477,9 +1508,9 @@ bool emit_texture_load_instruction(Converter::Impl &impl, const llvm::CallInst *
 		auto *target_type = get_composite_element_type(instruction->getType());
 		result_phi.type_id = builder.makeVectorType(impl.get_type_id(target_type), 4);
 		impl.decorate_relaxed_precision(target_type, result_phi.id, true);
-		result_phi.incoming.reserve(256);
+		result_phi.incoming.reserve(descriptor_count);
 
-		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 		{
 			CFGNode *case_node = case_nodes[descriptor_index];
 			impl.current_cfg_node = case_node;
@@ -1618,6 +1649,10 @@ bool emit_get_dimensions_instruction(Converter::Impl &impl, const llvm::CallInst
 			LOGE("Bounded GetDimensions fallback cannot query levels or samples for this image type.\\n");
 			return false;
 		}
+				const uint32_t descriptor_count =
+				get_bounded_descriptor_array_count(impl, fallback_meta.reference.var_id);
+		if (!descriptor_count)
+			return false;
 		spv::Id lod_id = 0;
 		bool check_lod_range = false;
 		if (has_lod)
@@ -1642,15 +1677,15 @@ bool emit_get_dimensions_instruction(Converter::Impl &impl, const llvm::CallInst
 
 		Vector<CFGNode *> case_nodes;
 		CFGNode *merge_node = nullptr;
-		if (!begin_bounded_sampling_dispatch(impl, fallback_meta.descriptor_index_id, case_nodes, merge_node))
+		if (!begin_bounded_sampling_dispatch(impl, fallback_meta.descriptor_index_id, descriptor_count, case_nodes, merge_node))
 			return false;
 
 		PHI result_phi = {};
 		result_phi.id = impl.get_id_for_value(instruction);
 		result_phi.type_id = result_type_id;
-		result_phi.incoming.reserve(256);
+		result_phi.incoming.reserve(descriptor_count);
 
-		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 		{
 			CFGNode *case_node = case_nodes[descriptor_index];
 			impl.current_cfg_node = case_node;
@@ -2002,12 +2037,15 @@ bool emit_texture_store_instruction_dispatch(Converter::Impl &impl, const llvm::
 		}
 
 		auto fallback_meta = meta;
+		const uint32_t descriptor_count = get_bounded_descriptor_array_count(impl, fallback_meta.reference.var_id);
+		if (!descriptor_count)
+			return false;
 		Vector<CFGNode *> case_nodes;
 		CFGNode *merge_node = nullptr;
-		if (!begin_bounded_sampling_dispatch(impl, fallback_meta.descriptor_index_id, case_nodes, merge_node))
+		if (!begin_bounded_sampling_dispatch(impl, fallback_meta.descriptor_index_id, descriptor_count, case_nodes, merge_node))
 			return false;
 
-		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 		{
 			CFGNode *case_node = case_nodes[descriptor_index];
 			impl.current_cfg_node = case_node;
@@ -2129,10 +2167,15 @@ bool emit_texture_gather_instruction(bool compare, bool raw, Converter::Impl &im
 				image_meta.descriptor_index_id : sampler_meta.descriptor_index_id;
 		if (!descriptor_index_id)
 			return false;
+		const uint32_t descriptor_count = get_bounded_sampling_descriptor_count(
+				impl, image_meta, sampler_meta,
+				image_meta.deferred_sampling_handle, sampler_meta.deferred_sampling_handle);
+		if (!descriptor_count)
+			return false;
 
 		Vector<CFGNode *> case_nodes;
 		CFGNode *merge_node = nullptr;
-		if (!begin_bounded_sampling_dispatch(impl, descriptor_index_id, case_nodes, merge_node))
+		if (!begin_bounded_sampling_dispatch(impl, descriptor_index_id, descriptor_count, case_nodes, merge_node))
 			return false;
 
 		PHI result_phi = {};
@@ -2140,9 +2183,9 @@ bool emit_texture_gather_instruction(bool compare, bool raw, Converter::Impl &im
 		auto *target_type = get_composite_element_type(instruction->getType());
 		result_phi.type_id = builder.makeVectorType(impl.get_type_id(target_type), 4);
 		impl.decorate_relaxed_precision(target_type, result_phi.id, true);
-		result_phi.incoming.reserve(256);
+		result_phi.incoming.reserve(descriptor_count);
 
-		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 		{
 			CFGNode *case_node = case_nodes[descriptor_index];
 			impl.current_cfg_node = case_node;
@@ -2719,6 +2762,10 @@ bool emit_calculate_lod_instruction(Converter::Impl &impl, const llvm::CallInst 
 		        image_meta.descriptor_index_id : sampler_meta.descriptor_index_id;
 		if (!descriptor_index_id)
 			return false;
+		const uint32_t descriptor_count = get_bounded_sampling_descriptor_count(
+				impl, image_meta, sampler_meta, deferred_image, deferred_sampler);
+		if (!descriptor_count)
+			return false;
 
 		uint32_t bounded_num_coords_full = 0, bounded_num_coords = 0;
 		if (!get_image_dimensions(impl, image_id, &bounded_num_coords_full, &bounded_num_coords) ||
@@ -2738,14 +2785,14 @@ bool emit_calculate_lod_instruction(Converter::Impl &impl, const llvm::CallInst 
 			bounded_clamped = clamped_value->getUniqueInteger().getZExtValue() != 0;
 		}
 
-		/* OpImageQueryLod uses implicit derivatives. Keep all 256 queries in
+		/* OpImageQueryLod uses implicit derivatives. Keep all bounded descriptor queries in
 		 * the original uniform block and select only their numeric results. */
 		builder.addCapability(spv::CapabilityImageQuery);
 		spv::Id query_type = builder.makeVectorType(builder.makeFloatType(32), 2);
 		spv::Id result_type = impl.get_type_id(instruction->getType());
 		spv::Id selected_lod = 0;
 
-		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 		{
 			spv::Id slot_image_id = image_id;
 			spv::Id slot_sampler_id = sampler_id;
