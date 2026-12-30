@@ -532,7 +532,16 @@ spv::Id Converter::Impl::create_bindless_heap_variable(const BindlessInfo &info)
 		// Fixed descriptor arrays avoid Vulkan runtimeDescriptorArray support.
 		auto make_heap_array = [&](spv::Id element_type) {
 			if (options.bounded_descriptor_heap)
-				return builder().makeArrayType(element_type, builder().makeUintConstant(256), 0);
+			{
+				/* HD 4000 has a 16-sampler per-stage limit and tighter limits
+				 * for the six CBV/SRV/UAV heap bindings. The resource heap
+				 * shares one logical index space across all resource classes,
+				 * so every resource array uses the same 15-slot window. */
+				const uint32_t descriptor_count =
+				        info.type == DXIL::ResourceType::Sampler ? 16u : 15u;
+				return builder().makeArrayType(element_type,
+				                               builder().makeUintConstant(descriptor_count), 0);
+			}
 			return builder().makeRuntimeArray(element_type);
 		};
 
@@ -563,7 +572,7 @@ spv::Id Converter::Impl::create_bindless_heap_variable(const BindlessInfo &info)
 					type_id = build_ssbo_runtime_array_type(*this, raw_type, 32, 2, 1, "SSBO_Offsets");
 				else
 					type_id = build_ssbo_runtime_array_type(*this, raw_type, bits, info.raw_vecsize,
-										        options.bounded_descriptor_heap ? 256u : ~0u, "SSBO");
+										        options.bounded_descriptor_heap ? 15u : ~0u, "SSBO");
 				storage = spv::StorageClassStorageBuffer;
 				if (bits == 16)
 					builder().addCapability(spv::CapabilityStorageBuffer16BitAccess);
@@ -644,7 +653,7 @@ spv::Id Converter::Impl::create_bindless_heap_variable(const BindlessInfo &info)
 				unsigned bits = raw_component_type_to_bits(info.component);
 
 				type_id = build_ssbo_runtime_array_type(*this, raw_type, bits, info.raw_vecsize,
-										        options.bounded_descriptor_heap ? 256u : ~0u, "SSBO");
+										        options.bounded_descriptor_heap ? 15u : ~0u, "SSBO");
 				storage = spv::StorageClassStorageBuffer;
 				if (bits == 16)
 					builder().addCapability(spv::CapabilityStorageBuffer16BitAccess);
