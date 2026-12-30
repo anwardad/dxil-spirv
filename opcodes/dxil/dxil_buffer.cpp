@@ -41,6 +41,15 @@ bool build_bounded_constant_index_resource_pointer(Converter::Impl &impl,
                                                     const Converter::Impl::ResourceMeta &meta,
                                                     uint32_t descriptor_index, spv::Id *pointer_id);
 
+static bool begin_bounded_atomic_dispatch(Converter::Impl &impl, spv::Id descriptor_index_id,
+                                          uint32_t descriptor_count,
+                                          Vector<CFGNode *> &case_nodes, CFGNode *&merge_node);
+
+template <typename Callback>
+static bool emit_bounded_ssbo_dispatch(Converter::Impl &impl, const llvm::CallInst *instruction,
+                                      const Converter::Impl::ResourceMeta &meta,
+                                      bool has_result, Callback &&callback);
+
 static bool type_needs_storage_16bit_cast(Converter::Impl &impl, const llvm::Type *element_type)
 {
 	// SM 6.0 shenanigans. The store operations are tagged as 16-bit,
@@ -1008,8 +1017,13 @@ bool emit_buffer_load_instruction(Converter::Impl &impl, const llvm::CallInst *i
 
 	auto &builder = impl.builder();
 	spv::Id image_id = impl.get_id_for_value(instruction->getOperand(1));
+	auto meta = impl.handle_to_resource_meta[image_id];
+	if (meta.deferred_buffer_handle)
+	{
+		return emit_bounded_ssbo_dispatch(impl, instruction, meta, true,
+				[&]() { return emit_buffer_load_instruction(impl, instruction, is_vector); });
+	}
 	spv::Id image_type_id = impl.get_type_id(image_id);
-	const auto &meta = impl.handle_to_resource_meta[image_id];
 
 	auto &access_meta = impl.llvm_composite_meta[instruction];
 	auto access_mask = access_meta.access_mask;
@@ -1656,7 +1670,12 @@ bool emit_buffer_store_instruction(Converter::Impl &impl, const llvm::CallInst *
 	if (emit_nvapi_buffer_store(impl, instruction, image_id))
 		return true;
 
-	const auto &meta = impl.handle_to_resource_meta[image_id];
+	auto meta = impl.handle_to_resource_meta[image_id];
+	if (meta.deferred_buffer_handle)
+	{
+		return emit_bounded_ssbo_dispatch(impl, instruction, meta, false,
+				[&]() { return emit_buffer_store_instruction(impl, instruction, is_vector); });
+	}
 
 	if (meta.storage == spv::StorageClassPhysicalStorageBuffer)
 	{
@@ -1980,6 +1999,194 @@ static bool begin_bounded_atomic_dispatch(Converter::Impl &impl, spv::Id descrip
 	return true;
 }
 
+
+static uint32_t get_bounded_ssbo_descriptor_count(
+		Converter::Impl &impl, const Converter::Impl::ResourceMeta &meta)
+{
+	if (meta.reference.var_id)
+		return get_bounded_descriptor_array_count(impl, meta.reference.var_id);
+	for (auto &alias : meta.reference.var_alias_group)
+	{
+		uint32_t count = get_bounded_descriptor_array_count(impl, alias.var_id);
+		if (count)
+			return count;
+	}
+	return 0;
+}
+
+static bool build_bounded_constant_index_ssbo_pointer(
+		Converter::Impl &impl, spv::Id descriptor_array_id,
+		uint32_t descriptor_index, spv::Id *pointer_id)
+{
+	auto &builder = impl.builder();
+	if (!descriptor_array_id || !pointer_id ||
+	    builder.getStorageClass(descriptor_array_id) != spv::StorageClassStorageBuffer)
+		return false;
+
+	uint32_t descriptor_count = get_bounded_descriptor_array_count(impl, descriptor_array_id);
+	spv::Id array_type_id = builder.getDerefTypeId(descriptor_array_id);
+	if (!descriptor_count || descriptor_index >= descriptor_count ||
+	    builder.getOpCode(array_type_id) != spv::OpTypeArray)
+		return false;
+
+	spv::Id element_type_id = builder.getContainedTypeId(array_type_id);
+	spv::Id pointer_type_id = builder.makePointer(spv::StorageClassStorageBuffer, element_type_id);
+	auto *access = impl.allocate(spv::OpAccessChain, pointer_type_id);
+	access->add_id(descriptor_array_id);
+	access->add_id(builder.makeUintConstant(descriptor_index));
+	impl.add(access);
+	impl.id_to_type[access->id] = pointer_type_id;
+	*pointer_id = access->id;
+	return true;
+}
+
+static bool build_bounded_ssbo_case_meta(
+		Converter::Impl &impl, const Converter::Impl::ResourceMeta &meta,
+		uint32_t descriptor_index, Converter::Impl::ResourceMeta &slot_meta,
+		spv::Id &slot_handle_id)
+{
+	slot_meta = meta;
+	spv::Id primary_array_id = meta.reference.var_id;
+	if (!primary_array_id && !meta.reference.var_alias_group.empty())
+		primary_array_id = meta.reference.var_alias_group.front().var_id;
+
+	spv::Id primary_pointer_id = 0;
+	if (!build_bounded_constant_index_ssbo_pointer(
+				impl, primary_array_id, descriptor_index, &primary_pointer_id))
+	{
+		LOGE("Bounded SSBO dispatch could not build descriptor slot %u.\\n", descriptor_index);
+		return false;
+	}
+
+	slot_meta.var_id = primary_pointer_id;
+	slot_meta.deferred_buffer_handle = false;
+	slot_meta.deferred_sampling_handle = false;
+	slot_meta.non_uniform = false;
+	slot_meta.descriptor_index_id = impl.builder().makeUintConstant(descriptor_index);
+
+	/* Rebuild all typed/raw aliases at the same descriptor slot. */
+	for (auto &alias : slot_meta.var_alias_group)
+	{
+		const Converter::Impl::RawDeclarationVariable *base_alias = nullptr;
+		for (auto &candidate : meta.reference.var_alias_group)
+		{
+			if (candidate.declaration.type == alias.declaration.type &&
+			    candidate.declaration.width == alias.declaration.width &&
+			    candidate.declaration.vecsize == alias.declaration.vecsize)
+			{
+				base_alias = &candidate;
+				break;
+			}
+		}
+
+		if (!base_alias)
+		{
+			LOGE("Bounded SSBO dispatch could not match a resource alias.\\n");
+			return false;
+		}
+
+		spv::Id alias_pointer_id = 0;
+		if (!build_bounded_constant_index_ssbo_pointer(
+					impl, base_alias->var_id, descriptor_index, &alias_pointer_id))
+		{
+			LOGE("Bounded SSBO dispatch could not build an alias at slot %u.\\n", descriptor_index);
+			return false;
+		}
+		alias.var_id = alias_pointer_id;
+	}
+
+	slot_handle_id = primary_pointer_id;
+	return true;
+}
+
+template <typename Callback>
+static bool emit_bounded_ssbo_dispatch(Converter::Impl &impl, const llvm::CallInst *instruction,
+                                      const Converter::Impl::ResourceMeta &input_meta,
+                                      bool has_result, Callback &&callback)
+{
+	/* Copy before inserting new metadata entries, which can rehash the map. */
+	auto meta = input_meta;
+	uint32_t descriptor_count = get_bounded_ssbo_descriptor_count(impl, meta);
+	if (!meta.descriptor_index_id || !descriptor_count || descriptor_count > 256 ||
+	    !meta.reference.bindless || meta.storage != spv::StorageClassStorageBuffer)
+	{
+		LOGE("Bounded SSBO dispatch requires a bounded bindless storage-buffer handle and descriptor index.\\n");
+		return false;
+	}
+
+	Vector<CFGNode *> case_nodes;
+	CFGNode *merge_node = nullptr;
+	if (!begin_bounded_atomic_dispatch(impl, meta.descriptor_index_id,
+	                                   descriptor_count, case_nodes, merge_node))
+		return false;
+
+	const llvm::Value *handle_value = instruction->getOperand(1);
+	spv::Id original_handle_id = impl.get_id_for_value(handle_value);
+	spv::Id original_result_id = has_result ? impl.get_id_for_value(instruction) : 0;
+
+	PHI result_phi = {};
+	if (has_result)
+	{
+		result_phi.id = original_result_id;
+		result_phi.type_id = impl.get_type_id(instruction->getType());
+		result_phi.incoming.reserve(descriptor_count);
+	}
+
+	for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
+	{
+		CFGNode *case_node = case_nodes[descriptor_index];
+		impl.current_cfg_node = case_node;
+		impl.current_block = &case_node->ir.operations;
+
+		Converter::Impl::ResourceMeta slot_meta = {};
+		spv::Id slot_handle_id = 0;
+		if (!build_bounded_ssbo_case_meta(impl, meta, descriptor_index,
+		                                  slot_meta, slot_handle_id))
+		{
+			impl.value_map[handle_value] = original_handle_id;
+			if (has_result)
+				impl.value_map[instruction] = original_result_id;
+			return false;
+		}
+
+		impl.handle_to_resource_meta[slot_handle_id] = std::move(slot_meta);
+		impl.value_map[handle_value] = slot_handle_id;
+		if (has_result)
+		{
+			/* Each case needs its own SSA result ID before the merge PHI. */
+			impl.value_map[instruction] = impl.spirv_module.allocate_id();
+		}
+
+		if (!callback())
+		{
+			impl.value_map[handle_value] = original_handle_id;
+			if (has_result)
+				impl.value_map[instruction] = original_result_id;
+			return false;
+		}
+
+		if (has_result)
+		{
+			IncomingValue incoming = {};
+			incoming.block = case_node;
+			incoming.id = impl.get_id_for_value(instruction);
+			result_phi.incoming.push_back(incoming);
+		}
+
+		impl.value_map[handle_value] = original_handle_id;
+	}
+
+	if (has_result)
+	{
+		merge_node->ir.phi.push_back(std::move(result_phi));
+		impl.value_map[instruction] = original_result_id;
+	}
+
+	impl.current_cfg_node = merge_node;
+	impl.current_block = &merge_node->ir.operations;
+	return true;
+}
+
 bool emit_atomic_binop_instruction(Converter::Impl &impl, const llvm::CallInst *instruction)
 {
 	auto &builder = impl.builder();
@@ -1989,6 +2196,13 @@ bool emit_atomic_binop_instruction(Converter::Impl &impl, const llvm::CallInst *
 	auto meta = impl.handle_to_resource_meta[image_id];
 	auto binop = static_cast<DXIL::AtomicBinOp>(
 	    llvm::cast<llvm::ConstantInt>(instruction->getOperand(2))->getUniqueInteger().getZExtValue());
+
+	if (meta.deferred_buffer_handle)
+	{
+		bool has_result = binop != DXIL::AtomicBinOp::Store;
+		return emit_bounded_ssbo_dispatch(impl, instruction, meta, has_result,
+				[&]() { return emit_atomic_binop_instruction(impl, instruction); });
+	}
 
 	emit_buffer_synchronization_validation(impl, instruction, BDAOperation::AtomicRMW, false);
 
