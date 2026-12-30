@@ -2248,6 +2248,33 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 	return true;
 }
 
+bool build_bounded_constant_index_resource_pointer(Converter::Impl &impl,
+                                                    const Converter::Impl::ResourceMeta &meta,
+                                                    uint32_t descriptor_index, spv::Id *pointer_id)
+{
+	if (!impl.options.bounded_descriptor_heap || !meta.reference.bindless ||
+	    meta.storage != spv::StorageClassUniformConstant || !meta.reference.var_id ||
+	    descriptor_index >= 256 || !pointer_id)
+	{
+		LOGE("Bounded constant-index pointer precondition failed.\\n");
+		return false;
+	}
+
+	auto &builder = impl.builder();
+	spv::Id base_type_id = builder.getDerefTypeId(meta.reference.var_id);
+	spv::Id element_type_id = builder.getContainedTypeId(base_type_id);
+	auto *access = impl.allocate(spv::OpAccessChain,
+	                             builder.makePointer(meta.storage, element_type_id));
+	access->add_id(meta.reference.var_id);
+	access->add_id(builder.makeUintConstant(descriptor_index));
+	impl.add(access);
+
+	/* OpImageTexelPointer takes a pointer to the storage image descriptor,
+	 * unlike sampling operations which consume the loaded OpTypeImage value. */
+	*pointer_id = access->id;
+	return true;
+}
+
 bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
                                                   const Converter::Impl::ResourceMeta &meta,
                                                   uint32_t descriptor_index, spv::Id *handle_id)
