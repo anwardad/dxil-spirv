@@ -43,8 +43,14 @@ static spv::Id clamp_bounded_descriptor_index(Converter::Impl &impl,
 	if (!descriptor_index_id || !descriptor_count)
 		return 0;
 
-	auto *clamp = impl.allocate(spv::OpUMin, impl.builder().makeUintType(32));
-	clamp->add_ids({ descriptor_index_id, impl.builder().makeUintConstant(descriptor_count - 1) });
+	spv::Builder &builder = impl.builder();
+	spv::Id max_index = builder.makeUintConstant(descriptor_count - 1);
+	auto *in_range = impl.allocate(spv::OpULessThan, builder.makeBoolType());
+	in_range->add_ids({ descriptor_index_id, max_index });
+	impl.add(in_range);
+
+	auto *clamp = impl.allocate(spv::OpSelect, builder.makeUintType(32));
+	clamp->add_ids({ in_range->id, descriptor_index_id, max_index });
 	impl.add(clamp);
 	return clamp->id;
 }
