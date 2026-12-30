@@ -35,6 +35,23 @@
 
 namespace dxil_spv
 {
+uint32_t get_bounded_descriptor_array_count(Converter::Impl &impl, spv::Id variable_id)
+{
+	if (!impl.options.bounded_descriptor_heap || !variable_id)
+		return 0;
+
+	auto &builder = impl.builder();
+	spv::Id array_type_id = builder.getDerefTypeId(variable_id);
+	if (builder.getOpCode(array_type_id) != spv::OpTypeArray)
+		return 0;
+
+	spv::Id count_id = builder.getInstruction(array_type_id)->getIdOperand(1);
+	if (!builder.isConstant(count_id))
+		return 0;
+
+	return builder.getConstantScalar(count_id);
+}
+
 static Converter::Impl::ClipCullMeta *input_clip_cull_distance_meta(Converter::Impl &impl, unsigned index)
 {
 	auto itr = impl.input_clip_cull_meta.find(index);
@@ -658,17 +675,29 @@ static spv::Id build_adjusted_descriptor_indexing(Converter::Impl &impl,
 static spv::Id build_bounded_descriptor_pointer_select(Converter::Impl &impl,
                                                        spv::Id descriptor_array_id,
                                                        spv::Id element_type_id,
-                                                       spv::Id descriptor_index)
+                                                       spv::Id descriptor_index,
+                                                       uint32_t descriptor_count)
 {
 	auto &builder = impl.builder();
 	const spv::Id pointer_type_id = builder.makePointer(spv::StorageClassStorageBuffer, element_type_id);
 	spv::Id pointers[256];
 	spv::Id next[256];
 
-	/* VariablePointers permits selecting pointers across distinct descriptor-backed blocks. */
-	builder.addCapability(spv::CapabilityVariablePointers);
+	if (!descriptor_count || descriptor_count > 256)
+		return 0;
 
-	for (uint32_t i = 0; i < 256; i++)
+	/* Build a power-of-two selection tree, padding unused leaves with the
+	 * final valid descriptor pointer. No out-of-bounds access chain is emitted. */
+	uint32_t tree_count = 1;
+	uint32_t bit_count = 0;
+	while (tree_count < descriptor_count)
+	{
+		tree_count <<= 1;
+		bit_count++;
+	}
+
+	builder.addCapability(spv::CapabilityVariablePointers);
+	for (uint32_t i = 0; i < descriptor_count; i++)
 	{
 		auto *access = impl.allocate(spv::OpAccessChain, pointer_type_id);
 		access->add_id(descriptor_array_id);
@@ -676,8 +705,10 @@ static spv::Id build_bounded_descriptor_pointer_select(Converter::Impl &impl,
 		impl.add(access);
 		pointers[i] = access->id;
 	}
+	for (uint32_t i = descriptor_count; i < tree_count; i++)
+		pointers[i] = pointers[descriptor_count - 1];
 
-	for (uint32_t bit = 0; bit < 8; bit++)
+	for (uint32_t bit = 0; bit < bit_count; bit++)
 	{
 		auto *masked_index = impl.allocate(spv::OpBitwiseAnd, builder.makeUintType(32));
 		masked_index->add_id(descriptor_index);
@@ -689,7 +720,7 @@ static spv::Id build_bounded_descriptor_pointer_select(Converter::Impl &impl,
 		condition->add_id(builder.makeUintConstant(0));
 		impl.add(condition);
 
-		const uint32_t count = 256u >> bit;
+		const uint32_t count = tree_count >> bit;
 		for (uint32_t i = 0; i < count / 2; i++)
 		{
 			auto *select = impl.allocate(spv::OpSelect, pointer_type_id);
@@ -931,10 +962,14 @@ static spv::Id build_bindless_heap_offset(Converter::Impl &impl,
 		offset_id = build_descriptor_heap_robustness(impl, offset_id, type);
 	}
 
-	/* The bounded descriptor array has 256 usable entries (0 through 255).
-	 * Clamp the final absolute index after table and dynamic offsets are added. */
+	/* Clamp against the actual fixed array length. Resource arrays share
+	 * the 15-slot CBV/SRV/UAV window; the separate sampler heap has 16 slots. */
 	if (impl.options.bounded_descriptor_heap && offset_id)
 	{
+		uint32_t descriptor_count = get_bounded_descriptor_array_count(impl, reference.var_id);
+		if (!descriptor_count)
+			descriptor_count = (type & DESCRIPTOR_QA_TYPE_SAMPLER_BIT) ? 16u : 15u;
+
 		if (!impl.glsl_std450_ext)
 			impl.glsl_std450_ext = impl.builder().import("GLSL.std.450");
 
@@ -942,7 +977,7 @@ static spv::Id build_bindless_heap_offset(Converter::Impl &impl,
 		clamp_op->add_id(impl.glsl_std450_ext);
 		clamp_op->add_literal(GLSLstd450UMin);
 		clamp_op->add_id(offset_id);
-		clamp_op->add_id(impl.builder().makeUintConstant(255));
+		clamp_op->add_id(impl.builder().makeUintConstant(descriptor_count - 1));
 		impl.add(clamp_op);
 		offset_id = clamp_op->id;
 	}
@@ -1376,7 +1411,9 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 			}
 			else
 			{
-				resource_id = build_bounded_descriptor_pointer_select(impl, resource_id, type_id, offset_id);
+				resource_id = build_bounded_descriptor_pointer_select(
+						impl, resource_id, type_id, offset_id,
+						get_bounded_descriptor_array_count(impl, resource_id));
 				is_non_uniform = false;
 			}
 		}
@@ -2253,9 +2290,10 @@ bool build_bounded_constant_index_resource_pointer(Converter::Impl &impl,
                                                     const Converter::Impl::ResourceMeta &meta,
                                                     uint32_t descriptor_index, spv::Id *pointer_id)
 {
+	uint32_t descriptor_count = get_bounded_descriptor_array_count(impl, meta.reference.var_id);
 	if (!impl.options.bounded_descriptor_heap || !meta.reference.bindless ||
 	    meta.storage != spv::StorageClassUniformConstant || !meta.reference.var_id ||
-	    descriptor_index >= 256 || !pointer_id)
+	    !descriptor_count || descriptor_index >= descriptor_count || !pointer_id)
 	{
 		LOGE("Bounded constant-index pointer precondition failed.\\n");
 		return false;
@@ -2280,9 +2318,10 @@ bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
                                                   const Converter::Impl::ResourceMeta &meta,
                                                   uint32_t descriptor_index, spv::Id *handle_id)
 {
+	uint32_t descriptor_count = get_bounded_descriptor_array_count(impl, meta.reference.var_id);
 	if (!impl.options.bounded_descriptor_heap || !meta.reference.bindless ||
 	    meta.storage != spv::StorageClassUniformConstant || !meta.reference.var_id ||
-	    descriptor_index >= 256 || !handle_id)
+	    !descriptor_count || descriptor_index >= descriptor_count || !handle_id)
 	{
 		LOGE("Bounded constant-index reload precondition failed: bounded=%u bindless=%u storage=%u var=%u slot=%u out=%u.\\n",
 		     impl.options.bounded_descriptor_heap, meta.reference.bindless,
