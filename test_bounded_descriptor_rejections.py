@@ -11,7 +11,7 @@ dxc, converter = sys.argv[1:]
 root = os.path.join(os.path.dirname(__file__), "shaders")
 
 
-def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None, expect_switch=None, expect_loop=None, expect_grad=None, expect_bias_scale=False, expect_fetch=False, expect_write=False, expect_query=False, expect_phi=True, expect_atomic=None, expect_error=None, expect_lod_query=False, expect_array_lengths=None):
+def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None, expect_switch=None, expect_loop=None, expect_grad=None, expect_bias_scale=False, expect_fetch=False, expect_write=False, expect_query=False, expect_phi=True, expect_atomic=None, expect_error=None, expect_lod_query=False, expect_array_lengths=None, expect_atomic_count=None):
     source_dir = source_dir or ("bounded-descriptor" if expect_success else "bounded-descriptor-reject")
     source = os.path.join(root, source_dir, filename)
     dxil = os.path.join(temp, filename + ".dxil")
@@ -98,6 +98,11 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
             if expect_atomic and expect_atomic not in assembly:
                 sys.stderr.write("Expected %s in bounded atomic case %s.\\n" % (expect_atomic, filename))
                 raise SystemExit(1)
+            if expect_atomic_count is not None and assembly.count(expect_atomic or "OpAtomicIAdd") < expect_atomic_count:
+                sys.stderr.write("Expected at least %u %s operations in bounded atomic case %s; found %u.\\n" %
+                        (expect_atomic_count, expect_atomic or "OpAtomicIAdd", filename,
+                         assembly.count(expect_atomic or "OpAtomicIAdd")))
+                raise SystemExit(1)
             if expect_query and "OpImageQuerySizeLod" not in assembly:
                 sys.stderr.write("Expected OpImageQuerySizeLod in bounded GetDimensions case %s.\n" % filename)
                 raise SystemExit(1)
@@ -118,6 +123,7 @@ with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "uniform-texture-sampler.bindless.bounded.sm66.frag", True, "texture and sampler")
     compile_case(temp, "uniform-texture-sampler-explicit-nonuniform.bindless.bounded.sm66.frag", True, "explicitly marked wave-uniform texture and sampler")
     compile_case(temp, "raw-buffer-heap.ssbo.bindless.bounded.sm66.frag", True, "SSBO", "divergent SSBO pointer selection and atomic add", expect_atomic="OpAtomicIAdd")
+    compile_case(temp, "nonuniform-ssbo-counter.hlsl", True, "SSBO UAV counter", "divergent structured-buffer atomic counter operations", source_dir="bounded-descriptor-reject", expect_atomic="OpAtomicIAdd", expect_atomic_count=3)
     compile_case(temp, "nonuniform-texture.hlsl", True, "texture", "divergent implicit-LOD Sample texture fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True)
     compile_case(temp, "nonuniform-sampler.hlsl", True, "sampler", "divergent implicit-LOD Sample sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True)
     compile_case(temp, "nonuniform-texture-sample-level.hlsl", True, "SampleLevel texture", "divergent SampleLevel texture fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
