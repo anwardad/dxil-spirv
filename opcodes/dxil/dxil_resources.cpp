@@ -1229,15 +1229,17 @@ static bool resource_handle_used_only_for_supported_ops(const llvm::CallInst *ha
 					}
 					uint64_t opcode_value = opcode->getUniqueInteger().getZExtValue();
 					LOGI("Bounded opaque handle consumer %s has DXIL opcode %u.\\n", name.c_str(), unsigned(opcode_value));
-					/* Sampling, TextureLoad, and TextureStore have dedicated bounded
-					 * lowering paths which rebuild opaque handles per descriptor slot. */
+					/* Sampling, texture access, and image atomic operations have
+					 * dedicated bounded lowerings which rebuild opaque handles per slot. */
 					bool supported_sampling = (opcode_value >= 60 && opcode_value <= 65) ||
 							opcode_value == 73 || opcode_value == 74 ||
 							opcode_value == 224 || opcode_value == 254 || opcode_value == 255;
 					bool supported_texture_load = opcode_value == 66 && operand_index == 1;
 					bool supported_texture_store = opcode_value == 67 && operand_index == 1;
 					bool supported_get_dimensions = opcode_value == 72 && operand_index == 1;
-					if (!supported_sampling && !supported_texture_load && !supported_texture_store && !supported_get_dimensions)
+					bool supported_image_atomic = opcode_value == 78 && operand_index == 1;
+					if (!supported_sampling && !supported_texture_load && !supported_texture_store &&
+							!supported_get_dimensions && !supported_image_atomic)
 						return false;
 				}
 			}
