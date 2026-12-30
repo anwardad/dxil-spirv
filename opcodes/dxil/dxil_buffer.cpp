@@ -2188,6 +2188,13 @@ static bool emit_bounded_ssbo_dispatch(Converter::Impl &impl, const llvm::CallIn
 
 	if (has_result)
 	{
+		if (!result_phi.type_id)
+		{
+			LOGE("Bounded SSBO switch did not produce a typed result.\\n");
+			impl.value_map[instruction] = original_result_id;
+			return false;
+		}
+		impl.id_to_type[original_result_id] = result_phi.type_id;
 		merge_node->ir.phi.push_back(std::move(result_phi));
 		impl.value_map[instruction] = original_result_id;
 	}
