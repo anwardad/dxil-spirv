@@ -2700,6 +2700,96 @@ bool emit_calculate_lod_instruction(Converter::Impl &impl, const llvm::CallInst 
 
 	spv::Id image_id = impl.get_id_for_value(instruction->getOperand(1));
 	spv::Id sampler_id = impl.get_id_for_value(instruction->getOperand(2));
+	auto image_meta = impl.handle_to_resource_meta[image_id];
+	auto sampler_meta = impl.handle_to_resource_meta[sampler_id];
+	bool deferred_image = image_meta.deferred_sampling_handle;
+	bool deferred_sampler = sampler_meta.deferred_sampling_handle;
+
+	if (deferred_image || deferred_sampler)
+	{
+		if (!impl.options.bounded_descriptor_heap ||
+		    (deferred_image && deferred_sampler &&
+		     (!image_meta.descriptor_index_id || image_meta.descriptor_index_id != sampler_meta.descriptor_index_id)))
+		{
+			LOGE("Bounded CalculateLOD cannot lower independently divergent texture and sampler handles.\\n");
+			return false;
+		}
+
+		spv::Id descriptor_index_id = deferred_image ?
+		        image_meta.descriptor_index_id : sampler_meta.descriptor_index_id;
+		if (!descriptor_index_id)
+			return false;
+
+		uint32_t bounded_num_coords_full = 0, bounded_num_coords = 0;
+		if (!get_image_dimensions(impl, image_id, &bounded_num_coords_full, &bounded_num_coords) ||
+		    bounded_num_coords == 0)
+			return false;
+
+		spv::Id bounded_coords[3] = {};
+		for (unsigned i = 0; i < bounded_num_coords; i++)
+			bounded_coords[i] = impl.get_id_for_value(instruction->getOperand(3 + i));
+		spv::Id bounded_coord_vector = impl.build_vector(builder.makeFloatType(32),
+		                                                bounded_coords, bounded_num_coords);
+
+		bool bounded_clamped = false;
+		if (!extended)
+		{
+			auto *clamped_value = llvm::cast<llvm::ConstantInt>(instruction->getOperand(6));
+			bounded_clamped = clamped_value->getUniqueInteger().getZExtValue() != 0;
+		}
+
+		/* OpImageQueryLod uses implicit derivatives. Keep all 256 queries in
+		 * the original uniform block and select only their numeric results. */
+		builder.addCapability(spv::CapabilityImageQuery);
+		spv::Id query_type = builder.makeVectorType(builder.makeFloatType(32), 2);
+		spv::Id result_type = impl.get_type_id(instruction->getType());
+		spv::Id selected_lod = 0;
+
+		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		{
+			spv::Id slot_image_id = image_id;
+			spv::Id slot_sampler_id = sampler_id;
+			if (deferred_image &&
+			    !build_bounded_constant_index_resource_handle(impl, image_meta, descriptor_index, &slot_image_id))
+				return false;
+			if (deferred_sampler &&
+			    !build_bounded_constant_index_resource_handle(impl, sampler_meta, descriptor_index, &slot_sampler_id))
+				return false;
+
+			spv::Id sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, false);
+			Operation *query = impl.allocate(spv::OpImageQueryLod, query_type);
+			query->add_ids({ sampled_image, bounded_coord_vector });
+			impl.add(query);
+
+			spv::Id slot_result = query->id;
+			if (!extended)
+			{
+				Operation *extract = impl.allocate(spv::OpCompositeExtract, result_type);
+				extract->add_id(query->id);
+				extract->add_literal(bounded_clamped ? 0u : 1u);
+				impl.add(extract);
+				slot_result = extract->id;
+			}
+
+			if (descriptor_index == 0)
+				selected_lod = slot_result;
+			else
+			{
+				Operation *matches_slot = impl.allocate(spv::OpIEqual, builder.makeBoolType());
+				matches_slot->add_ids({ descriptor_index_id, builder.makeUintConstant(descriptor_index) });
+				impl.add(matches_slot);
+
+				Operation *select_lod = impl.allocate(spv::OpSelect, result_type);
+				select_lod->add_ids({ matches_slot->id, slot_result, selected_lod });
+				impl.add(select_lod);
+				selected_lod = select_lod->id;
+			}
+		}
+
+		impl.rewrite_value(instruction, selected_lod);
+		return true;
+	}
+
 	spv::Id combined_image_sampler_id = impl.build_sampled_image(image_id, sampler_id, false);
 
 	uint32_t num_coords_full = 0, num_coords = 0;
