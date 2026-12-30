@@ -60,6 +60,14 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
                 if missing:
                     sys.stderr.write("Expected bounded descriptor array lengths %s in %s; found %s.\\n" %
                             (sorted(missing), filename, sorted(array_lengths)))
+                    sys.stderr.write("SPIR-V array declarations:\\n")
+                    for line in assembly.splitlines():
+                        if "OpTypeArray" in line or "OpTypeRuntimeArray" in line:
+                            sys.stderr.write(line + "\\n")
+                    sys.stderr.write("SPIR-V integer constants:\\n")
+                    for line in assembly.splitlines():
+                        if " = OpConstant " in line:
+                            sys.stderr.write(line + "\\n")
                     raise SystemExit(1)
             if expect_switch is not None:
                 has_switch = "OpSwitch" in assembly
