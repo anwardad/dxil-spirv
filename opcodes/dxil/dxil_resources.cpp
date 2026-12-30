@@ -676,79 +676,6 @@ static spv::Id build_adjusted_descriptor_indexing(Converter::Impl &impl,
 	return build_bindless_heap_offset(impl, 0, base_offset, dynamic_offset);
 }
 
-/* Select a bounded SSBO descriptor through constant-index access chains.
- * Every OpAccessChain uses a literal index. VariablePointers permits the
- * resulting per-invocation pointer to select between distinct StorageBuffer
- * blocks, avoiding non-uniform descriptor-array indexing. The index has
- * already been clamped to [0, 255]. */
-static spv::Id build_bounded_descriptor_pointer_select(Converter::Impl &impl,
-                                                       spv::Id descriptor_array_id,
-                                                       spv::Id element_type_id,
-                                                       spv::Id descriptor_index,
-                                                       uint32_t descriptor_count)
-{
-	auto &builder = impl.builder();
-	const spv::Id pointer_type_id = builder.makePointer(spv::StorageClassStorageBuffer, element_type_id);
-	spv::Id pointers[256];
-	spv::Id next[256];
-
-	if (!descriptor_count || descriptor_count > 256)
-		return 0;
-
-	/* Build a power-of-two selection tree, padding unused leaves with the
-	 * final valid descriptor pointer. No out-of-bounds access chain is emitted. */
-	uint32_t tree_count = 1;
-	uint32_t bit_count = 0;
-	while (tree_count < descriptor_count)
-	{
-		tree_count <<= 1;
-		bit_count++;
-	}
-
-	builder.addCapability(spv::CapabilityVariablePointers);
-	for (uint32_t i = 0; i < descriptor_count; i++)
-	{
-		auto *access = impl.allocate(spv::OpAccessChain, pointer_type_id);
-		access->add_id(descriptor_array_id);
-		access->add_id(builder.makeUintConstant(i));
-		impl.add(access);
-		impl.id_to_type[access->id] = pointer_type_id;
-		pointers[i] = access->id;
-	}
-	for (uint32_t i = descriptor_count; i < tree_count; i++)
-		pointers[i] = pointers[descriptor_count - 1];
-
-	for (uint32_t bit = 0; bit < bit_count; bit++)
-	{
-		auto *masked_index = impl.allocate(spv::OpBitwiseAnd, builder.makeUintType(32));
-		masked_index->add_id(descriptor_index);
-		masked_index->add_id(builder.makeUintConstant(1u << bit));
-		impl.add(masked_index);
-
-		auto *condition = impl.allocate(spv::OpINotEqual, builder.makeBoolType());
-		condition->add_id(masked_index->id);
-		condition->add_id(builder.makeUintConstant(0));
-		impl.add(condition);
-
-		const uint32_t count = tree_count >> bit;
-		for (uint32_t i = 0; i < count / 2; i++)
-		{
-			auto *select = impl.allocate(spv::OpSelect, pointer_type_id);
-			select->add_id(condition->id);
-			select->add_id(pointers[i * 2 + 1]);
-			select->add_id(pointers[i * 2]);
-			impl.add(select);
-			impl.id_to_type[select->id] = pointer_type_id;
-			next[i] = select->id;
-		}
-
-		for (uint32_t i = 0; i < count / 2; i++)
-			pointers[i] = next[i];
-	}
-
-	return pointers[0];
-}
-
 static spv::Id build_bindless_heap_offset_shader_record(Converter::Impl &impl, const Converter::Impl::ResourceReference &reference,
                                                         const llvm::Value *dynamic_offset)
 {
@@ -1469,6 +1396,7 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 		{
 			impl.add(op);
 			resource_id = op->id;
+			impl.id_to_type[resource_id] = builder.makePointer(storage, type_id);
 		}
 	}
 
