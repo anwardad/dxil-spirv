@@ -40,7 +40,7 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
                 assembly = assembly_file.read()
             if expect_array_lengths:
                 constants = {}
-                array_lengths = set()
+                array_length_ids = []
                 for line in assembly.splitlines():
                     if " = OpConstant %uint " in line:
                         parts = line.split()
@@ -49,9 +49,12 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
                         except ValueError:
                             pass
                     elif " = OpTypeArray " in line:
-                        length_id = line.split()[-1]
-                        if length_id in constants:
-                            array_lengths.add(constants[length_id])
+                        array_length_ids.append(line.split()[-1])
+                array_lengths = {
+                    constants[length_id]
+                    for length_id in array_length_ids
+                    if length_id in constants
+                }
                 missing = set(expect_array_lengths) - array_lengths
                 if missing:
                     sys.stderr.write("Expected bounded descriptor array lengths %s in %s; found %s.\\n" %
