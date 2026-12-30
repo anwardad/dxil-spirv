@@ -538,7 +538,7 @@ spv::Id Converter::Impl::create_bindless_heap_variable(const BindlessInfo &info)
 				 * shares one logical index space across all resource classes,
 				 * so every resource array uses the same 15-slot window. */
 				const uint32_t descriptor_count =
-				        info.type == DXIL::ResourceType::Sampler ? 16u : 15u;
+				        info.type == DXIL::ResourceType::Sampler ? 12u : 15u;
 				return builder().makeArrayType(element_type,
 				                               builder().makeUintConstant(descriptor_count), 0);
 			}
