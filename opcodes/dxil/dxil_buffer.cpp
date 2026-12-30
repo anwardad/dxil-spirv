@@ -30,6 +30,10 @@
 #include "logging.hpp"
 #include "opcodes/converter_impl.hpp"
 #include "spirv_module.hpp"
+#include "node.hpp"
+#include "node_pool.hpp"
+
+#include <utility>
 
 namespace dxil_spv
 {
@@ -1905,11 +1909,78 @@ spv::Id emit_atomic_access_chain(Converter::Impl &impl,
 	return counter_ptr_op->id;
 }
 
+/* Create a structured switch for one divergent image-UAV atomic. Unlike
+ * selecting opaque image handles with OpSelect, each case reloads one
+ * constant descriptor slot and performs exactly one atomic operation. */
+static bool begin_bounded_atomic_dispatch(Converter::Impl &impl, spv::Id descriptor_index_id,
+                                          Vector<CFGNode *> &case_nodes, CFGNode *&merge_node)
+{
+	if (!impl.current_node_pool || !impl.current_cfg_node || !impl.current_block || !descriptor_index_id)
+	{
+		LOGE("Bounded atomic dispatch cannot access the active CFG node pool.\\n");
+		return false;
+	}
+
+	CFGNode *source_node = impl.current_cfg_node;
+	source_node->clear_branches();
+	source_node->ir.merge_info = {};
+	source_node->ir.terminator = {};
+
+	CFGNode *dispatch_node = impl.current_node_pool->create_node();
+	merge_node = impl.current_node_pool->create_node();
+	dispatch_node->name = "bounded-atomic-dispatch";
+	merge_node->name = "bounded-atomic-merge";
+
+	source_node->ir.terminator.type = Terminator::Type::Branch;
+	source_node->ir.terminator.direct_block = dispatch_node;
+	source_node->add_branch(dispatch_node);
+
+	dispatch_node->ir.merge_info.merge_type = MergeType::Selection;
+	dispatch_node->ir.merge_info.merge_block = merge_node;
+	dispatch_node->ir.terminator.type = Terminator::Type::Switch;
+	dispatch_node->ir.terminator.conditional_id = descriptor_index_id;
+
+	case_nodes.clear();
+	case_nodes.reserve(256);
+	for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		case_nodes.push_back(impl.current_node_pool->create_node());
+
+	Terminator::Case default_case = {};
+	default_case.node = case_nodes[0];
+	default_case.is_default = true;
+	dispatch_node->ir.terminator.cases.push_back(default_case);
+	dispatch_node->add_branch(case_nodes[0]);
+
+	for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+	{
+		CFGNode *case_node = case_nodes[descriptor_index];
+		case_node->ir.terminator.type = Terminator::Type::Branch;
+		case_node->ir.terminator.direct_block = merge_node;
+		case_node->add_branch(merge_node);
+
+		if (descriptor_index != 0)
+		{
+			Terminator::Case switch_case = {};
+			switch_case.node = case_node;
+			switch_case.value = descriptor_index;
+			switch_case.global_order = descriptor_index;
+			dispatch_node->ir.terminator.cases.push_back(switch_case);
+			dispatch_node->add_branch(case_node);
+		}
+	}
+
+	impl.current_cfg_node = merge_node;
+	impl.current_block = &merge_node->ir.operations;
+	return true;
+}
+
 bool emit_atomic_binop_instruction(Converter::Impl &impl, const llvm::CallInst *instruction)
 {
 	auto &builder = impl.builder();
 	spv::Id image_id = impl.get_id_for_value(instruction->getOperand(1));
-	const auto &meta = impl.handle_to_resource_meta[image_id];
+	/* Constant-slot fallback inserts ResourceMeta entries and can rehash
+	 * handle_to_resource_meta. Keep a stable copy across those insertions. */
+	auto meta = impl.handle_to_resource_meta[image_id];
 	auto binop = static_cast<DXIL::AtomicBinOp>(
 	    llvm::cast<llvm::ConstantInt>(instruction->getOperand(2))->getUniqueInteger().getZExtValue());
 
@@ -2004,6 +2075,80 @@ bool emit_atomic_binop_instruction(Converter::Impl &impl, const llvm::CallInst *
 
 	default:
 		return false;
+	}
+
+	if (meta.deferred_sampling_handle)
+	{
+		/* HD 4000-class bounded mode has no non-uniform storage-image indexing.
+		 * Lower 32-bit image atomics as a descriptor switch, so exactly one slot
+		 * is touched per invocation. SSBO atomics use pointer selection instead. */
+		if (!impl.options.bounded_descriptor_heap ||
+		    meta.storage != spv::StorageClassUniformConstant ||
+		    !meta.reference.bindless || !meta.descriptor_index_id || width != RawWidth::B32)
+		{
+			LOGE("Bounded image atomic fallback requires a bindless 32-bit storage image and a saved descriptor index.\\n");
+			return false;
+		}
+
+		Vector<CFGNode *> case_nodes;
+		CFGNode *merge_node = nullptr;
+		if (!begin_bounded_atomic_dispatch(impl, meta.descriptor_index_id, case_nodes, merge_node))
+			return false;
+
+		bool has_result = opcode != spv::OpAtomicStore;
+		PHI result_phi = {};
+		if (has_result)
+		{
+			result_phi.id = impl.get_id_for_value(instruction);
+			result_phi.type_id = impl.get_type_id(component_type, 1, 1);
+			result_phi.incoming.reserve(256);
+		}
+
+		spv::Id value_id = 0;
+		if (opcode != spv::OpAtomicLoad)
+			value_id = impl.fixup_store_type_atomic(component_type, 1, impl.get_id_for_value(instruction->getOperand(6)));
+
+		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		{
+			CFGNode *case_node = case_nodes[descriptor_index];
+			impl.current_cfg_node = case_node;
+			impl.current_block = &case_node->ir.operations;
+
+			spv::Id slot_image_id = 0;
+			if (!build_bounded_constant_index_resource_handle(impl, meta, descriptor_index, &slot_image_id))
+				return false;
+
+			Operation *image_pointer = impl.allocate(
+			    spv::OpImageTexelPointer,
+			    builder.makePointer(spv::StorageClassImage, impl.get_type_id(meta.component_type, 1, 1)));
+			image_pointer->add_ids({ slot_image_id, coord, builder.makeUintConstant(0) });
+			impl.add(image_pointer);
+
+			Operation *atomic = has_result ? impl.allocate(opcode, result_phi.type_id) : impl.allocate(opcode);
+			atomic->add_id(image_pointer->id);
+			atomic->add_id(builder.getAtomicDeviceScopeId());
+			atomic->add_id(builder.makeUintConstant(0));
+			if (opcode != spv::OpAtomicLoad)
+				atomic->add_id(value_id);
+			impl.add(atomic, meta.rov);
+
+			if (has_result)
+			{
+				IncomingValue incoming = {};
+				incoming.block = case_node;
+				incoming.id = atomic->id;
+				result_phi.incoming.push_back(incoming);
+			}
+		}
+
+		if (has_result)
+		{
+			merge_node->ir.phi.push_back(std::move(result_phi));
+			impl.fixup_load_type_atomic(component_type, 1, instruction);
+		}
+		impl.current_cfg_node = merge_node;
+		impl.current_block = &merge_node->ir.operations;
+		return true;
 	}
 
 	Operation *op;
