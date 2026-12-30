@@ -11,7 +11,7 @@ dxc, converter = sys.argv[1:]
 root = os.path.join(os.path.dirname(__file__), "shaders")
 
 
-def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None, expect_switch=None, expect_loop=None, expect_grad=None, expect_bias_scale=False, expect_fetch=False, expect_write=False, expect_query=False, expect_phi=True, expect_atomic=None, expect_error=None, expect_lod_query=False, expect_array_lengths=None, expect_atomic_count=None, expect_clamp=False, expect_select=False):
+def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None, expect_switch=None, expect_loop=None, expect_grad=None, expect_bias_scale=False, expect_fetch=False, expect_write=False, expect_query=False, expect_phi=True, expect_atomic=None, expect_error=None, expect_lod_query=False, expect_array_lengths=None, expect_atomic_count=None, expect_clamp=False, expect_select=False, expect_switch_case_count=None, expect_sample_count=None):
     source_dir = source_dir or ("bounded-descriptor" if expect_success else "bounded-descriptor-reject")
     source = os.path.join(root, source_dir, filename)
     dxil = os.path.join(temp, filename + ".dxil")
@@ -88,6 +88,20 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
                     raise SystemExit(1)
                 if expect_switch and expect_phi and "OpPhi" not in assembly:
                     sys.stderr.write("Expected OpPhi result merge for bounded sampling case %s.\n" % filename)
+                    raise SystemExit(1)
+            if expect_switch_case_count is not None:
+                switch_lines = [line for line in assembly.splitlines() if "OpSwitch " in line]
+                switch_case_count = sum(max(0, (len(line.split()) - 5) // 2) for line in switch_lines)
+                if switch_case_count != expect_switch_case_count:
+                    sys.stderr.write("Expected %u bounded switch cases in %s; found %u.\\n" %
+                            (expect_switch_case_count, filename, switch_case_count))
+                    raise SystemExit(1)
+            if expect_sample_count is not None:
+                sample_count = sum(1 for line in assembly.splitlines()
+                        if "OpImageSampleExplicitLod " in line or "OpImageSampleImplicitLod " in line)
+                if sample_count != expect_sample_count:
+                    sys.stderr.write("Expected %u bounded sample operations in %s; found %u.\\n" %
+                            (expect_sample_count, filename, sample_count))
                     raise SystemExit(1)
             if expect_loop is not None:
                 has_loop = "OpLoopMerge" in assembly
@@ -175,7 +189,7 @@ with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "nonuniform-texture-sampler-shared-index-sample-grad.hlsl", True, "shared-index SampleGrad", "shared-index divergent SampleGrad fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
     compile_case(temp, "nonuniform-texture-sampler-shared-index-gather.hlsl", True, "shared-index TextureGather", "shared-index divergent TextureGather fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
     compile_case(temp, "nonuniform-texture-sampler-calculate-lod.hlsl", True, "CalculateLOD", "shared-index divergent CalculateLOD fallback", source_dir="bounded-descriptor-reject", expect_lod_query=True)
-    compile_case(temp, "nonuniform-texture-sampler-independent-indices.hlsl", False, "independent texture and sampler indices", source_dir="bounded-descriptor-reject", expect_error="Bounded sampling fallback cannot lower two independently divergent opaque handles.")
+    compile_case(temp, "nonuniform-texture-sampler-independent-indices.hlsl", True, "independent texture and sampler indices", "independent divergent texture and sampler Sample fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True, expect_array_lengths=(15, 12), expect_switch_case_count=179, expect_sample_count=180)
     compile_case(temp, "nonuniform-texture-get-dimensions.hlsl", True, "GetDimensions texture", "divergent GetDimensions query fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_query=True)
     compile_case(temp, "nonuniform-sampler-sample-level.hlsl", True, "SampleLevel sampler", "divergent SampleLevel sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
     compile_case(temp, "nonuniform-texture-sample-level-selection.hlsl", True, "SampleLevel selection header", "bounded SampleLevel dispatch inside a selection header", source_dir="bounded-descriptor-reject", expect_switch=True)

@@ -72,6 +72,34 @@ static uint32_t get_bounded_sampling_descriptor_count(
 	return descriptor_count;
 }
 
+/* Encode two independently divergent descriptor indices into one bounded
+ * switch selector. The texture index is the major dimension and the sampler
+ * index is the minor dimension, so every pair maps to exactly one case. */
+static spv::Id build_bounded_combined_sampling_index(Converter::Impl &impl,
+                                                     spv::Id image_index_id, uint32_t image_count,
+                                                     spv::Id sampler_index_id, uint32_t sampler_count)
+{
+	if (!image_index_id || !sampler_index_id || !image_count || !sampler_count ||
+	    image_count > 256 / sampler_count)
+		return 0;
+
+	spv::Builder &builder = impl.builder();
+	spv::Id image_index = clamp_bounded_descriptor_index(impl, image_index_id, image_count);
+	spv::Id sampler_index = clamp_bounded_descriptor_index(impl, sampler_index_id, sampler_count);
+	if (!image_index || !sampler_index)
+		return 0;
+
+	auto *image_base = impl.allocate(spv::OpIMul, builder.makeUintType(32));
+	image_base->add_ids({ image_index, builder.makeUintConstant(sampler_count) });
+	impl.add(image_base);
+
+	auto *combined_index = impl.allocate(spv::OpIAdd, builder.makeUintType(32));
+	combined_index->add_ids({ image_base->id, sampler_index });
+	impl.add(combined_index);
+	return combined_index->id;
+}
+
+bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
 bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
                                                   const Converter::Impl::ResourceMeta &meta,
                                                   uint32_t descriptor_index, spv::Id *handle_id);
@@ -679,14 +707,15 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 	bool deferred_sampler = sampler_meta.deferred_sampling_handle;
 	if (deferred_image || deferred_sampler)
 	{
-		/* A shared dynamic index can select the texture and sampler together.
-		 * Their descriptor arrays are distinct, but the same switch case can
-		 * reload the corresponding slot from each array. Independent indices
-		 * still require a Cartesian product and remain unsupported. */
-		if (deferred_image && deferred_sampler &&
-		    (!meta.descriptor_index_value || meta.descriptor_index_value != sampler_meta.descriptor_index_value))
+		/* Independent texture and sampler indices are supported first for the
+		 * ordinary Sample operation. The flattened dispatch enumerates their
+		 * Cartesian product without selecting opaque SPIR-V values. */
+		bool independent_indices = deferred_image && deferred_sampler &&
+				(!meta.descriptor_index_value ||
+				 meta.descriptor_index_value != sampler_meta.descriptor_index_value);
+		if (independent_indices && opcode != DXIL::Op::Sample)
 		{
-			LOGE("Bounded sampling fallback cannot lower two independently divergent opaque handles.\n");
+			LOGE("Bounded independent texture/sampler indices currently support Sample only.\\n");
 			return false;
 		}
 		if (!impl.options.bounded_descriptor_heap ||
@@ -697,7 +726,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 				 opcode != DXIL::Op::SampleCmpGrad) ||
 				sparse || grad_rewrite)
 		{
-			LOGE("Bounded opaque descriptor fallback currently supports non-sparse Sample, SampleBias, SampleLevel, and SampleGrad only.\n");
+			LOGE("Bounded opaque descriptor fallback currently supports non-sparse Sample, SampleBias, SampleLevel, and SampleGrad only.\\n");
 			return false;
 		}
 
@@ -705,22 +734,44 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		 * Keep stable copies instead of holding references across those inserts. */
 		auto fallback_image_meta = meta;
 		auto fallback_sampler_meta = sampler_meta;
-		spv::Id descriptor_index_id = deferred_image ?
-				fallback_image_meta.descriptor_index_id : fallback_sampler_meta.descriptor_index_id;
-		if (!descriptor_index_id)
+		uint32_t image_descriptor_count = 0;
+		uint32_t sampler_descriptor_count = 0;
+		uint32_t descriptor_count = 0;
+		spv::Id descriptor_index_id = 0;
+		if (independent_indices)
 		{
-			LOGE("Bounded sampling fallback failed: saved descriptor index ID is missing (image=%u sampler=%u).\n",
+			image_descriptor_count = get_bounded_descriptor_array_count(
+					impl, fallback_image_meta.reference.var_id);
+			sampler_descriptor_count = get_bounded_descriptor_array_count(
+					impl, fallback_sampler_meta.reference.var_id);
+			if (!image_descriptor_count || !sampler_descriptor_count ||
+			    image_descriptor_count > 256 / sampler_descriptor_count)
+			{
+				LOGE("Bounded independent texture/sampler descriptor product is invalid or exceeds 256 slots.\\n");
+				return false;
+			}
+			descriptor_count = image_descriptor_count * sampler_descriptor_count;
+			descriptor_index_id = build_bounded_combined_sampling_index(
+					impl, fallback_image_meta.descriptor_index_id, image_descriptor_count,
+					fallback_sampler_meta.descriptor_index_id, sampler_descriptor_count);
+		}
+		else
+		{
+			descriptor_index_id = deferred_image ?
+					fallback_image_meta.descriptor_index_id : fallback_sampler_meta.descriptor_index_id;
+			descriptor_count = get_bounded_sampling_descriptor_count(
+					impl, fallback_image_meta, fallback_sampler_meta, deferred_image, deferred_sampler);
+			if (deferred_image && deferred_sampler)
+				descriptor_index_id = clamp_bounded_descriptor_index(impl, descriptor_index_id, descriptor_count);
+		}
+		if (!descriptor_index_id || !descriptor_count)
+		{
+			LOGE("Bounded sampling fallback failed: missing index or descriptor array size (image=%u sampler=%u).\\n",
 			     fallback_image_meta.descriptor_index_id, fallback_sampler_meta.descriptor_index_id);
 			return false;
 		}
-		LOGI("Bounded sampling fallback: deferred image=%u sampler=%u descriptor_index_id=%u.\n",
-		     deferred_image, deferred_sampler, descriptor_index_id);
-		const uint32_t descriptor_count = get_bounded_sampling_descriptor_count(
-				impl, fallback_image_meta, fallback_sampler_meta, deferred_image, deferred_sampler);
-		if (!descriptor_count)
-			return false;
-		if (deferred_image && deferred_sampler)
-			descriptor_index_id = clamp_bounded_descriptor_index(impl, descriptor_index_id, descriptor_count);
+		LOGI("Bounded sampling fallback: deferred image=%u sampler=%u independent=%u selector=%u count=%u.\\n",
+		     deferred_image, deferred_sampler, independent_indices, descriptor_index_id, descriptor_count);
 
 		bool explicit_lod_sampling = spv_op == spv::OpImageSampleExplicitLod ||
 		                             spv_op == spv::OpImageSampleDrefExplicitLod;
@@ -752,13 +803,17 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 				impl.current_cfg_node = case_node;
 				impl.current_block = &case_node->ir.operations;
 
+				uint32_t image_slot = independent_indices
+						? descriptor_index / sampler_descriptor_count : descriptor_index;
+				uint32_t sampler_slot = independent_indices
+						? descriptor_index % sampler_descriptor_count : descriptor_index;
 				spv::Id slot_image_id = image_id;
 				spv::Id slot_sampler_id = sampler_id;
 				if (deferred_image &&
-						!build_bounded_constant_index_resource_handle(impl, fallback_image_meta, descriptor_index, &slot_image_id))
+						!build_bounded_constant_index_resource_handle(impl, fallback_image_meta, image_slot, &slot_image_id))
 					return false;
 				if (deferred_sampler &&
-						!build_bounded_constant_index_resource_handle(impl, fallback_sampler_meta, descriptor_index, &slot_sampler_id))
+						!build_bounded_constant_index_resource_handle(impl, fallback_sampler_meta, sampler_slot, &slot_sampler_id))
 					return false;
 
 				spv::Id slot_sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, comparison_sampling);
@@ -813,11 +868,15 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 			spv::Id selected_sample = 0;
 			for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 			{
+				uint32_t image_slot = independent_indices
+						? descriptor_index / sampler_descriptor_count : descriptor_index;
+				uint32_t sampler_slot = independent_indices
+						? descriptor_index % sampler_descriptor_count : descriptor_index;
 				spv::Id slot_image_id = image_id;
 				spv::Id slot_sampler_id = sampler_id;
-				if (deferred_image && !build_bounded_constant_index_resource_handle(impl, fallback_image_meta, descriptor_index, &slot_image_id))
+				if (deferred_image && !build_bounded_constant_index_resource_handle(impl, fallback_image_meta, image_slot, &slot_image_id))
 					return false;
-				if (deferred_sampler && !build_bounded_constant_index_resource_handle(impl, fallback_sampler_meta, descriptor_index, &slot_sampler_id))
+				if (deferred_sampler && !build_bounded_constant_index_resource_handle(impl, fallback_sampler_meta, sampler_slot, &slot_sampler_id))
 					return false;
 
 				spv::Id sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, comparison_sampling);
