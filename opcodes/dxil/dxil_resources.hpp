@@ -78,6 +78,9 @@ bool get_annotate_handle_meta(Converter::Impl &impl, const llvm::CallInst *instr
 
 bool resource_handle_is_uniform_readonly_descriptor(Converter::Impl &impl, const llvm::Value *value);
 
+/* Returns the fixed descriptor-array length for a bounded bindless heap variable. */
+uint32_t get_bounded_descriptor_array_count(Converter::Impl &impl, spv::Id variable_id);
+
 bool type_is_composite_return_value(llvm::Type *type);
 llvm::Type *get_composite_element_type(llvm::Type *type);
 unsigned get_composite_element_count(llvm::Type *type);
