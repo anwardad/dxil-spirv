@@ -712,9 +712,10 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		bool independent_indices = deferred_image && deferred_sampler &&
 				(!meta.descriptor_index_value ||
 				 meta.descriptor_index_value != sampler_meta.descriptor_index_value);
-		if (independent_indices && opcode != DXIL::Op::Sample)
+		if (independent_indices && opcode != DXIL::Op::Sample &&
+		    opcode != DXIL::Op::SampleLevel)
 		{
-			LOGE("Bounded independent texture/sampler indices currently support Sample only.\\n");
+			LOGE("Bounded independent texture/sampler indices currently support Sample and SampleLevel only.\\n");
 			return false;
 		}
 		if (!impl.options.bounded_descriptor_heap ||

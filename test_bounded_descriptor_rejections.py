@@ -11,7 +11,7 @@ dxc, converter = sys.argv[1:]
 root = os.path.join(os.path.dirname(__file__), "shaders")
 
 
-def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None, expect_switch=None, expect_loop=None, expect_grad=None, expect_bias_scale=False, expect_fetch=False, expect_write=False, expect_query=False, expect_phi=True, expect_atomic=None, expect_error=None, expect_lod_query=False, expect_array_lengths=None, expect_atomic_count=None, expect_clamp=False, expect_select=False, expect_switch_case_count=None, expect_sample_count=None, expect_explicit_grad_count=None, expect_gather_count=None):
+def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None, expect_switch=None, expect_loop=None, expect_grad=None, expect_bias_scale=False, expect_fetch=False, expect_write=False, expect_query=False, expect_phi=True, expect_atomic=None, expect_error=None, expect_lod_query=False, expect_array_lengths=None, expect_atomic_count=None, expect_clamp=False, expect_select=False, expect_switch_case_count=None, expect_sample_count=None, expect_explicit_grad_count=None, expect_gather_count=None, expect_lod_sample_count=None):
     source_dir = source_dir or ("bounded-descriptor" if expect_success else "bounded-descriptor-reject")
     source = os.path.join(root, source_dir, filename)
     dxil = os.path.join(temp, filename + ".dxil")
@@ -37,7 +37,8 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
         print("Correctly accepted %s descriptor access." % (success_description or ("wave-uniform " + resource_kind)))
         if (expect_switch is not None or expect_loop is not None or expect_array_lengths or
                 expect_atomic or expect_atomic_count is not None or expect_clamp or expect_select or
-                expect_explicit_grad_count is not None or expect_gather_count is not None):
+                expect_explicit_grad_count is not None or expect_gather_count is not None or
+                expect_lod_sample_count is not None):
             with open(output, "r", encoding="utf-8") as assembly_file:
                 assembly = assembly_file.read()
             if expect_array_lengths:
@@ -122,6 +123,13 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
                 if explicit_grad_count != expect_explicit_grad_count:
                     sys.stderr.write("Expected %u explicit-gradient sample operations in %s; found %u.\\n" %
                             (expect_explicit_grad_count, filename, explicit_grad_count))
+                    raise SystemExit(1)
+            if expect_lod_sample_count is not None:
+                lod_sample_count = sum(1 for line in assembly.splitlines()
+                        if "OpImageSampleExplicitLod " in line and " Lod " in line)
+                if lod_sample_count != expect_lod_sample_count:
+                    sys.stderr.write("Expected %u explicit-LOD sample operations in %s; found %u.\\n" %
+                            (expect_lod_sample_count, filename, lod_sample_count))
                     raise SystemExit(1)
             if expect_gather_count is not None:
                 gather_count = sum(1 for line in assembly.splitlines()
@@ -219,6 +227,7 @@ with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "nonuniform-texture-sampler-independent-indices.hlsl", True, "independent texture and sampler indices", "independent divergent texture and sampler Sample fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True, expect_array_lengths=(15, 12), expect_switch_case_count=179, expect_sample_count=180)
     compile_case(temp, "nonuniform-texture-sampler-independent-indices-sample-grad.hlsl", True, "independent SampleGrad texture and sampler indices", "independent divergent texture and sampler SampleGrad fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_array_lengths=(15, 12), expect_switch_case_count=179, expect_sample_count=180, expect_explicit_grad_count=180)
     compile_case(temp, "nonuniform-texture-sampler-independent-indices-gather.hlsl", True, "independent TextureGather texture and sampler indices", "independent divergent texture and sampler Gather fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_array_lengths=(15, 12), expect_switch_case_count=179, expect_gather_count=180)
+    compile_case(temp, "nonuniform-texture-sampler-independent-indices-sample-level.hlsl", True, "independent SampleLevel texture and sampler indices", "independent divergent texture and sampler SampleLevel fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_array_lengths=(15, 12), expect_switch_case_count=179, expect_sample_count=180, expect_lod_sample_count=180)
     compile_case(temp, "nonuniform-texture-get-dimensions.hlsl", True, "GetDimensions texture", "divergent GetDimensions query fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_query=True)
     compile_case(temp, "nonuniform-sampler-sample-level.hlsl", True, "SampleLevel sampler", "divergent SampleLevel sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
     compile_case(temp, "nonuniform-texture-sample-level-selection.hlsl", True, "SampleLevel selection header", "bounded SampleLevel dispatch inside a selection header", source_dir="bounded-descriptor-reject", expect_switch=True)
