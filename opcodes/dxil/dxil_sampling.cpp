@@ -100,7 +100,6 @@ static spv::Id build_bounded_combined_sampling_index(Converter::Impl &impl,
 }
 
 bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
-bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
                                                   const Converter::Impl::ResourceMeta &meta,
                                                   uint32_t descriptor_index, spv::Id *handle_id);
 }
