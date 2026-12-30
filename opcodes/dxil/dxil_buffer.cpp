@@ -2180,7 +2180,8 @@ bool emit_atomic_cmpxchg_instruction(Converter::Impl &impl, const llvm::CallInst
 	if (image_id == impl.ags.magic_ptr_id)
 		return emit_magic_ags_instruction(impl, instruction);
 
-	const auto &meta = impl.handle_to_resource_meta[image_id];
+	/* Constant-slot reloads insert resource metadata and may rehash the map. */
+	auto meta = impl.handle_to_resource_meta[image_id];
 
 	emit_buffer_synchronization_validation(impl, instruction, BDAOperation::AtomicRMW, false);
 
@@ -2214,17 +2215,79 @@ bool emit_atomic_cmpxchg_instruction(Converter::Impl &impl, const llvm::CallInst
 	if (width == RawWidth::B64)
 		builder.addCapability(spv::CapabilityInt64Atomics);
 
-	DXIL::ComponentType component_type;
-	spv::Id counter_ptr_id = emit_atomic_access_chain(impl, meta, width, image_id, coord, component_type);
+	DXIL::ComponentType component_type = meta.deferred_sampling_handle ?
+		meta.component_type : DXIL::ComponentType::Invalid;
 
+	spv::Id comparison_id = impl.get_id_for_value(instruction->getOperand(5));
+	spv::Id new_value_id = impl.get_id_for_value(instruction->getOperand(6));
+
+	if (meta.deferred_sampling_handle)
+	{
+		if (!impl.options.bounded_descriptor_heap ||
+		    meta.storage != spv::StorageClassUniformConstant ||
+		    !meta.reference.bindless || !meta.descriptor_index_id || width != RawWidth::B32)
+		{
+			LOGE("Bounded image compare-exchange fallback requires a bindless 32-bit storage image and a saved descriptor index.\\n");
+			return false;
+		}
+
+		comparison_id = impl.fixup_store_type_atomic(component_type, 1, comparison_id);
+		new_value_id = impl.fixup_store_type_atomic(component_type, 1, new_value_id);
+
+		Vector<CFGNode *> case_nodes;
+		CFGNode *merge_node = nullptr;
+		if (!begin_bounded_atomic_dispatch(impl, meta.descriptor_index_id, case_nodes, merge_node))
+			return false;
+
+		PHI result_phi = {};
+		result_phi.id = impl.get_id_for_value(instruction);
+		result_phi.type_id = impl.get_type_id(component_type, 1, 1);
+		result_phi.incoming.reserve(256);
+
+		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		{
+			CFGNode *case_node = case_nodes[descriptor_index];
+			impl.current_cfg_node = case_node;
+			impl.current_block = &case_node->ir.operations;
+
+			spv::Id slot_image_id = 0;
+			if (!build_bounded_constant_index_resource_handle(impl, meta, descriptor_index, &slot_image_id))
+				return false;
+
+			Operation *image_pointer = impl.allocate(
+			    spv::OpImageTexelPointer,
+			    builder.makePointer(spv::StorageClassImage, impl.get_type_id(meta.component_type, 1, 1)));
+			image_pointer->add_ids({ slot_image_id, coord, builder.makeUintConstant(0) });
+			impl.add(image_pointer);
+
+			Operation *atomic = impl.allocate(spv::OpAtomicCompareExchange, result_phi.type_id);
+			atomic->add_id(image_pointer->id);
+			atomic->add_id(builder.getAtomicDeviceScopeId());
+			atomic->add_id(builder.makeUintConstant(0));
+			atomic->add_id(builder.makeUintConstant(0));
+			atomic->add_id(new_value_id);
+			atomic->add_id(comparison_id);
+			impl.add(atomic, meta.rov);
+
+			IncomingValue incoming = {};
+			incoming.block = case_node;
+			incoming.id = atomic->id;
+			result_phi.incoming.push_back(incoming);
+		}
+
+		merge_node->ir.phi.push_back(std::move(result_phi));
+		impl.current_cfg_node = merge_node;
+		impl.current_block = &merge_node->ir.operations;
+		impl.fixup_load_type_atomic(component_type, 1, instruction);
+		return true;
+	}
+
+	spv::Id counter_ptr_id = emit_atomic_access_chain(impl, meta, width, image_id, coord, component_type);
 	if (meta.non_uniform)
 		builder.addDecoration(counter_ptr_id, spv::DecorationNonUniformEXT);
 
 	Operation *op =
 	    impl.allocate(spv::OpAtomicCompareExchange, instruction, impl.get_type_id(component_type, 1, 1));
-
-	spv::Id comparison_id = impl.get_id_for_value(instruction->getOperand(5));
-	spv::Id new_value_id = impl.get_id_for_value(instruction->getOperand(6));
 	comparison_id = impl.fixup_store_type_atomic(component_type, 1, comparison_id);
 	new_value_id = impl.fixup_store_type_atomic(component_type, 1, new_value_id);
 
