@@ -124,8 +124,11 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
                         (expect_atomic_count, expect_atomic or "OpAtomicIAdd", filename,
                          assembly.count(expect_atomic or "OpAtomicIAdd")))
                 raise SystemExit(1)
-            if expect_clamp and "OpUMin" not in assembly:
-                sys.stderr.write("Expected OpUMin to clamp the bounded descriptor index in %s.\\n" % filename)
+            if expect_clamp and "UMin" not in assembly:
+                # The disassembler spells the GLSL.std.450 unsigned minimum
+                # as an OpExtInst with the instruction name "UMin", not
+                # as a core instruction named "OpUMin".
+                sys.stderr.write("Expected GLSL.std.450 UMin to clamp the bounded descriptor index in %s.\\n" % filename)
                 raise SystemExit(1)
             if expect_select and "OpSelect" not in assembly:
                 sys.stderr.write("Expected OpSelect pointer selection in bounded SSBO case %s.\\n" % filename)
