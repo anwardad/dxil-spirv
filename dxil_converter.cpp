@@ -9584,6 +9584,12 @@ void Converter::Impl::rewrite_value(const llvm::Value *value, spv::Id id)
 void Converter::Impl::add(Operation *op, bool is_rov)
 {
 	assert(current_block);
+	/* Keep result types available for generated SSA values as well as DXIL-backed
+	 * values. Bounded descriptor dispatch uses these types when merging the
+	 * branch-local results of buffer operations. */
+	if (op->id && op->type_id)
+		id_to_type[op->id] = op->type_id;
+
 	if (is_rov)
 		current_block->push_back(allocate(spv::OpBeginInvocationInterlockEXT));
 	current_block->push_back(op);
