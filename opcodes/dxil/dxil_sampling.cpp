@@ -1160,7 +1160,8 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 			LOGE("Bounded SampleGrad fallback does not support sparse sampling.\n");
 			return false;
 		}
-		if (deferred_image && deferred_sampler)
+		if (deferred_image && deferred_sampler &&
+		    (!meta.descriptor_index_id || meta.descriptor_index_id != sampler_meta.descriptor_index_id))
 		{
 			LOGE("Bounded SampleGrad fallback cannot lower two independently divergent opaque handles.\n");
 			return false;
@@ -2157,7 +2158,9 @@ bool emit_texture_gather_instruction(bool compare, bool raw, Converter::Impl &im
 			LOGE("Bounded descriptor fallback does not support this sparse/raw gather operation.\n");
 			return false;
 		}
-		if (image_meta.deferred_sampling_handle && sampler_meta.deferred_sampling_handle)
+		if (image_meta.deferred_sampling_handle && sampler_meta.deferred_sampling_handle &&
+		    (!image_meta.descriptor_index_id ||
+		     image_meta.descriptor_index_id != sampler_meta.descriptor_index_id))
 		{
 			LOGE("Bounded gather fallback cannot lower two independently divergent opaque handles.\n");
 			return false;
