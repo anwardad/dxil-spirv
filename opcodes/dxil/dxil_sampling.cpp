@@ -2265,25 +2265,41 @@ bool emit_texture_gather_instruction(bool compare, bool raw, Converter::Impl &im
 			LOGE("Bounded descriptor fallback does not support this sparse/raw gather operation.\n");
 			return false;
 		}
-		if (image_meta.deferred_sampling_handle && sampler_meta.deferred_sampling_handle &&
-		    (!image_meta.descriptor_index_value ||
-		     image_meta.descriptor_index_value != sampler_meta.descriptor_index_value))
+		bool independent_indices = image_meta.deferred_sampling_handle &&
+				sampler_meta.deferred_sampling_handle &&
+				(!image_meta.descriptor_index_value ||
+				 image_meta.descriptor_index_value != sampler_meta.descriptor_index_value);
+		uint32_t image_descriptor_count = 0;
+		uint32_t sampler_descriptor_count = 0;
+		uint32_t descriptor_count = 0;
+		spv::Id descriptor_index_id = 0;
+		if (independent_indices)
 		{
-			LOGE("Bounded gather fallback cannot lower two independently divergent opaque handles.\n");
-			return false;
+			image_descriptor_count = get_bounded_descriptor_array_count(impl, image_meta.reference.var_id);
+			sampler_descriptor_count = get_bounded_descriptor_array_count(impl, sampler_meta.reference.var_id);
+			if (!image_descriptor_count || !sampler_descriptor_count ||
+			    image_descriptor_count > 256 / sampler_descriptor_count)
+			{
+				LOGE("Bounded independent gather texture/sampler descriptor product is invalid or exceeds 256 slots.\\n");
+				return false;
+			}
+			descriptor_count = image_descriptor_count * sampler_descriptor_count;
+			descriptor_index_id = build_bounded_combined_sampling_index(
+					impl, image_meta.descriptor_index_id, image_descriptor_count,
+					 sampler_meta.descriptor_index_id, sampler_descriptor_count);
 		}
-
-		spv::Id descriptor_index_id = image_meta.deferred_sampling_handle ?
-				image_meta.descriptor_index_id : sampler_meta.descriptor_index_id;
-		if (!descriptor_index_id)
+		else
+		{
+			descriptor_index_id = image_meta.deferred_sampling_handle ?
+					image_meta.descriptor_index_id : sampler_meta.descriptor_index_id;
+			descriptor_count = get_bounded_sampling_descriptor_count(
+					impl, image_meta, sampler_meta,
+					image_meta.deferred_sampling_handle, sampler_meta.deferred_sampling_handle);
+			if (image_meta.deferred_sampling_handle && sampler_meta.deferred_sampling_handle)
+				descriptor_index_id = clamp_bounded_descriptor_index(impl, descriptor_index_id, descriptor_count);
+		}
+		if (!descriptor_index_id || !descriptor_count)
 			return false;
-		const uint32_t descriptor_count = get_bounded_sampling_descriptor_count(
-				impl, image_meta, sampler_meta,
-				image_meta.deferred_sampling_handle, sampler_meta.deferred_sampling_handle);
-		if (!descriptor_count)
-			return false;
-		if (image_meta.deferred_sampling_handle && sampler_meta.deferred_sampling_handle)
-			descriptor_index_id = clamp_bounded_descriptor_index(impl, descriptor_index_id, descriptor_count);
 
 		Vector<CFGNode *> case_nodes;
 		CFGNode *merge_node = nullptr;
@@ -2303,13 +2319,17 @@ bool emit_texture_gather_instruction(bool compare, bool raw, Converter::Impl &im
 			impl.current_cfg_node = case_node;
 			impl.current_block = &case_node->ir.operations;
 
+			uint32_t image_slot = independent_indices
+					? descriptor_index / sampler_descriptor_count : descriptor_index;
+			uint32_t sampler_slot = independent_indices
+					? descriptor_index % sampler_descriptor_count : descriptor_index;
 			spv::Id slot_image_id = image_id;
 			spv::Id slot_sampler_id = sampler_id;
 			if (image_meta.deferred_sampling_handle &&
-					!build_bounded_constant_index_resource_handle(impl, image_meta, descriptor_index, &slot_image_id))
+					!build_bounded_constant_index_resource_handle(impl, image_meta, image_slot, &slot_image_id))
 				return false;
 			if (sampler_meta.deferred_sampling_handle &&
-					!build_bounded_constant_index_resource_handle(impl, sampler_meta, descriptor_index, &slot_sampler_id))
+					!build_bounded_constant_index_resource_handle(impl, sampler_meta, sampler_slot, &slot_sampler_id))
 				return false;
 
 			spv::Id slot_sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, compare);
