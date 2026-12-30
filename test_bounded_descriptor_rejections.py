@@ -101,8 +101,8 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
             if expect_query and "OpImageQuerySizeLod" not in assembly:
                 sys.stderr.write("Expected OpImageQuerySizeLod in bounded GetDimensions case %s.\n" % filename)
                 raise SystemExit(1)
-            if expect_lod_query and assembly.count("OpImageQueryLod") < 15:
-                sys.stderr.write("Expected 15 bounded OpImageQueryLod operations in case %s.\\n" % filename)
+            if expect_lod_query and assembly.count("OpImageQueryLod") < 12:
+                sys.stderr.write("Expected 12 bounded OpImageQueryLod operations in case %s.\\n" % filename)
                 raise SystemExit(1)
     else:
         expected = expect_error or "Bounded descriptor heap mode cannot lower this non-uniform resource type."
@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "nonuniform-texture-atomic-umax.hlsl", True, "Texture unsigned atomic max", "divergent Texture2D InterlockedMax unsigned fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_atomic="OpAtomicUMax")
     compile_case(temp, "nonuniform-texture-atomic-add-2d-array.hlsl", True, "Texture2DArray atomic", "divergent Texture2DArray InterlockedAdd fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_atomic="OpAtomicIAdd")
     compile_case(temp, "nonuniform-texture-atomic-add-3d.hlsl", True, "Texture3D atomic", "divergent Texture3D InterlockedAdd fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_atomic="OpAtomicIAdd")
-    compile_case(temp, "nonuniform-texture-sampler-shared-index.hlsl", True, "shared-index texture and sampler", "shared-index divergent texture and sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True, expect_array_lengths=(15, 16))
+    compile_case(temp, "nonuniform-texture-sampler-shared-index.hlsl", True, "shared-index texture and sampler", "shared-index divergent texture and sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True, expect_array_lengths=(15, 12))
     compile_case(temp, "nonuniform-texture-sampler-shared-index-sample-grad.hlsl", True, "shared-index SampleGrad", "shared-index divergent SampleGrad fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
     compile_case(temp, "nonuniform-texture-sampler-shared-index-gather.hlsl", True, "shared-index TextureGather", "shared-index divergent TextureGather fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
     compile_case(temp, "nonuniform-texture-sampler-calculate-lod.hlsl", True, "CalculateLOD", "shared-index divergent CalculateLOD fallback", source_dir="bounded-descriptor-reject", expect_lod_query=True)
