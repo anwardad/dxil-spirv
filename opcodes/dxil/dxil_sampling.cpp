@@ -641,7 +641,12 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 	bool deferred_sampler = sampler_meta.deferred_sampling_handle;
 	if (deferred_image || deferred_sampler)
 	{
-		if (deferred_image && deferred_sampler)
+		/* A shared dynamic index can select the texture and sampler together.
+		 * Their descriptor arrays are distinct, but the same switch case can
+		 * reload the corresponding slot from each array. Independent indices
+		 * still require a Cartesian product and remain unsupported. */
+		if (deferred_image && deferred_sampler &&
+		    (!meta.descriptor_index_id || meta.descriptor_index_id != sampler_meta.descriptor_index_id))
 		{
 			LOGE("Bounded sampling fallback cannot lower two independently divergent opaque handles.\n");
 			return false;
