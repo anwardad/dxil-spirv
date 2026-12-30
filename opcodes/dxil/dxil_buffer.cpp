@@ -37,9 +37,9 @@
 
 namespace dxil_spv
 {
-bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
-                                                  const Converter::Impl::ResourceMeta &meta,
-                                                  uint32_t descriptor_index, spv::Id *handle_id);
+bool build_bounded_constant_index_resource_pointer(Converter::Impl &impl,
+                                                    const Converter::Impl::ResourceMeta &meta,
+                                                    uint32_t descriptor_index, spv::Id *pointer_id);
 
 static bool type_needs_storage_16bit_cast(Converter::Impl &impl, const llvm::Type *element_type)
 {
@@ -2116,14 +2116,14 @@ bool emit_atomic_binop_instruction(Converter::Impl &impl, const llvm::CallInst *
 			impl.current_cfg_node = case_node;
 			impl.current_block = &case_node->ir.operations;
 
-			spv::Id slot_image_id = 0;
-			if (!build_bounded_constant_index_resource_handle(impl, meta, descriptor_index, &slot_image_id))
+			spv::Id slot_image_pointer_id = 0;
+			if (!build_bounded_constant_index_resource_pointer(impl, meta, descriptor_index, &slot_image_pointer_id))
 				return false;
 
 			Operation *image_pointer = impl.allocate(
 			    spv::OpImageTexelPointer,
 			    builder.makePointer(spv::StorageClassImage, impl.get_type_id(meta.component_type, 1, 1)));
-			image_pointer->add_ids({ slot_image_id, coord, builder.makeUintConstant(0) });
+			image_pointer->add_ids({ slot_image_pointer_id, coord, builder.makeUintConstant(0) });
 			impl.add(image_pointer);
 
 			Operation *atomic = has_result ? impl.allocate(opcode, result_phi.type_id) : impl.allocate(opcode);
@@ -2256,14 +2256,14 @@ bool emit_atomic_cmpxchg_instruction(Converter::Impl &impl, const llvm::CallInst
 			impl.current_cfg_node = case_node;
 			impl.current_block = &case_node->ir.operations;
 
-			spv::Id slot_image_id = 0;
-			if (!build_bounded_constant_index_resource_handle(impl, meta, descriptor_index, &slot_image_id))
+			spv::Id slot_image_pointer_id = 0;
+			if (!build_bounded_constant_index_resource_pointer(impl, meta, descriptor_index, &slot_image_pointer_id))
 				return false;
 
 			Operation *image_pointer = impl.allocate(
 			    spv::OpImageTexelPointer,
 			    builder.makePointer(spv::StorageClassImage, impl.get_type_id(meta.component_type, 1, 1)));
-			image_pointer->add_ids({ slot_image_id, coord, builder.makeUintConstant(0) });
+			image_pointer->add_ids({ slot_image_pointer_id, coord, builder.makeUintConstant(0) });
 			impl.add(image_pointer);
 
 			Operation *atomic = impl.allocate(spv::OpAtomicCompareExchange, result_phi.type_id);
