@@ -91,7 +91,19 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
                     raise SystemExit(1)
             if expect_switch_case_count is not None:
                 switch_lines = [line for line in assembly.splitlines() if "OpSwitch " in line]
-                switch_case_count = sum(max(0, (len(line.split()) - 5) // 2) for line in switch_lines)
+                switch_case_count = 0
+                for line in switch_lines:
+                    parts = line.split()
+                    # OpSwitch has three fixed operands: opcode, selector,
+                    # and default label. Every remaining pair is a literal
+                    # case value and its target label (including no default
+                    # entry, because the default target is separate).
+                    operand_count = len(parts) - 3
+                    if operand_count < 0 or operand_count % 2:
+                        sys.stderr.write("Malformed OpSwitch instruction in %s: %s\\n" %
+                                (filename, line))
+                        raise SystemExit(1)
+                    switch_case_count += operand_count // 2
                 if switch_case_count != expect_switch_case_count:
                     sys.stderr.write("Expected %u bounded switch cases in %s; found %u.\\n" %
                             (expect_switch_case_count, filename, switch_case_count))
