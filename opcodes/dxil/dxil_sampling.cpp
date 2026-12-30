@@ -706,9 +706,8 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 	bool deferred_sampler = sampler_meta.deferred_sampling_handle;
 	if (deferred_image || deferred_sampler)
 	{
-		/* Independent texture and sampler indices are supported first for the
-		 * ordinary Sample operation. The flattened dispatch enumerates their
-		 * Cartesian product without selecting opaque SPIR-V values. */
+		/* Independent texture and sampler indices are lowered through a flattened
+		 * dispatch over their Cartesian product, without selecting opaque values. */
 		bool independent_indices = deferred_image && deferred_sampler &&
 				(!meta.descriptor_index_value ||
 				 meta.descriptor_index_value != sampler_meta.descriptor_index_value);
@@ -717,7 +716,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		    opcode != DXIL::Op::SampleCmp && opcode != DXIL::Op::SampleCmpBias &&
 		    opcode != DXIL::Op::SampleCmpLevel && opcode != DXIL::Op::SampleCmpLevelZero)
 		{
-			LOGE("Bounded independent texture/sampler indices do not support this sampling opcode yet.\\n");
+			LOGE("Bounded independent texture/sampler indices do not support this sampling opcode yet.\n");
 			return false;
 		}
 		if (!impl.options.bounded_descriptor_heap ||
@@ -728,7 +727,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 				 opcode != DXIL::Op::SampleCmpGrad) ||
 				sparse || grad_rewrite)
 		{
-			LOGE("Bounded opaque descriptor fallback currently supports non-sparse Sample, SampleBias, SampleLevel, and SampleGrad only.\\n");
+			LOGE("Bounded opaque descriptor fallback currently supports non-sparse Sample, SampleBias, SampleLevel, and SampleGrad only.\n");
 			return false;
 		}
 
@@ -749,7 +748,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 			if (!image_descriptor_count || !sampler_descriptor_count ||
 			    image_descriptor_count > 256 / sampler_descriptor_count)
 			{
-				LOGE("Bounded independent texture/sampler descriptor product is invalid or exceeds 256 slots.\\n");
+				LOGE("Bounded independent texture/sampler descriptor product is invalid or exceeds 256 slots.\n");
 				return false;
 			}
 			descriptor_count = image_descriptor_count * sampler_descriptor_count;
@@ -768,11 +767,11 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		}
 		if (!descriptor_index_id || !descriptor_count)
 		{
-			LOGE("Bounded sampling fallback failed: missing index or descriptor array size (image=%u sampler=%u).\\n",
+			LOGE("Bounded sampling fallback failed: missing index or descriptor array size (image=%u sampler=%u).\n",
 			     fallback_image_meta.descriptor_index_id, fallback_sampler_meta.descriptor_index_id);
 			return false;
 		}
-		LOGI("Bounded sampling fallback: deferred image=%u sampler=%u independent=%u selector=%u count=%u.\\n",
+		LOGI("Bounded sampling fallback: deferred image=%u sampler=%u independent=%u selector=%u count=%u.\n",
 		     deferred_image, deferred_sampler, independent_indices, descriptor_index_id, descriptor_count);
 
 		bool explicit_lod_sampling = spv_op == spv::OpImageSampleExplicitLod ||
@@ -1259,7 +1258,7 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 			if (!image_descriptor_count || !sampler_descriptor_count ||
 			    image_descriptor_count > 256 / sampler_descriptor_count)
 			{
-				LOGE("Bounded independent SampleGrad texture/sampler descriptor product is invalid or exceeds 256 slots.\\n");
+				LOGE("Bounded independent SampleGrad texture/sampler descriptor product is invalid or exceeds 256 slots.\n");
 				return false;
 			}
 			descriptor_count = image_descriptor_count * sampler_descriptor_count;
@@ -1738,7 +1737,7 @@ bool emit_get_dimensions_instruction(Converter::Impl &impl, const llvm::CallInst
 		if (!impl.options.bounded_descriptor_heap || !meta.descriptor_index_id ||
 				meta.storage != spv::StorageClassUniformConstant)
 		{
-			LOGE("Bounded GetDimensions fallback is missing a supported descriptor index.\\n");
+			LOGE("Bounded GetDimensions fallback is missing a supported descriptor index.\n");
 			return false;
 		}
 
@@ -1757,7 +1756,7 @@ bool emit_get_dimensions_instruction(Converter::Impl &impl, const llvm::CallInst
 			return true;
 		if (query_auxiliary && !has_lod && !has_samples)
 		{
-			LOGE("Bounded GetDimensions fallback cannot query levels or samples for this image type.\\n");
+			LOGE("Bounded GetDimensions fallback cannot query levels or samples for this image type.\n");
 			return false;
 		}
 				const uint32_t descriptor_count =
@@ -2143,7 +2142,7 @@ bool emit_texture_store_instruction_dispatch(Converter::Impl &impl, const llvm::
 	{
 		if (!impl.options.bounded_descriptor_heap || !meta.descriptor_index_id)
 		{
-			LOGE("Bounded TextureStore fallback is missing its descriptor index or option.\\n");
+			LOGE("Bounded TextureStore fallback is missing its descriptor index or option.\n");
 			return false;
 		}
 
@@ -2283,7 +2282,7 @@ bool emit_texture_gather_instruction(bool compare, bool raw, Converter::Impl &im
 			if (!image_descriptor_count || !sampler_descriptor_count ||
 			    image_descriptor_count > 256 / sampler_descriptor_count)
 			{
-				LOGE("Bounded independent gather texture/sampler descriptor product is invalid or exceeds 256 slots.\\n");
+				LOGE("Bounded independent gather texture/sampler descriptor product is invalid or exceeds 256 slots.\n");
 				return false;
 			}
 			descriptor_count = image_descriptor_count * sampler_descriptor_count;
@@ -2890,7 +2889,7 @@ bool emit_calculate_lod_instruction(Converter::Impl &impl, const llvm::CallInst 
 				 image_meta.descriptor_index_value != sampler_meta.descriptor_index_value);
 		if (!impl.options.bounded_descriptor_heap)
 		{
-			LOGE("Bounded CalculateLOD requires bounded descriptor heap mode.\\n");
+			LOGE("Bounded CalculateLOD requires bounded descriptor heap mode.\n");
 			return false;
 		}
 		uint32_t image_descriptor_count = 0;
@@ -2904,7 +2903,7 @@ bool emit_calculate_lod_instruction(Converter::Impl &impl, const llvm::CallInst 
 			if (!image_descriptor_count || !sampler_descriptor_count ||
 			    image_descriptor_count > 256 / sampler_descriptor_count)
 			{
-				LOGE("Bounded independent CalculateLOD texture/sampler descriptor product is invalid or exceeds 256 slots.\\n");
+				LOGE("Bounded independent CalculateLOD texture/sampler descriptor product is invalid or exceeds 256 slots.\n");
 				return false;
 			}
 			descriptor_count = image_descriptor_count * sampler_descriptor_count;

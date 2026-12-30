@@ -74,16 +74,16 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
 
                 missing = set(expect_array_lengths) - array_lengths
                 if missing:
-                    sys.stderr.write("Expected bounded descriptor array lengths %s in %s; found %s.\\n" %
+                    sys.stderr.write("Expected bounded descriptor array lengths %s in %s; found %s.\n" %
                             (sorted(missing), filename, sorted(array_lengths)))
-                    sys.stderr.write("SPIR-V array declarations:\\n")
+                    sys.stderr.write("SPIR-V array declarations:\n")
                     for line in assembly.splitlines():
                         if "OpTypeArray" in line or "OpTypeRuntimeArray" in line:
-                            sys.stderr.write(line + "\\n")
-                    sys.stderr.write("SPIR-V integer constants:\\n")
+                            sys.stderr.write(line + "\n")
+                    sys.stderr.write("SPIR-V integer constants:\n")
                     for line in assembly.splitlines():
                         if " = OpConstant " in line:
-                            sys.stderr.write(line + "\\n")
+                            sys.stderr.write(line + "\n")
                     raise SystemExit(1)
             if expect_switch is not None:
                 has_switch = "OpSwitch" in assembly
@@ -104,61 +104,61 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
                     # entry, because the default target is separate).
                     operand_count = len(parts) - 3
                     if operand_count < 0 or operand_count % 2:
-                        sys.stderr.write("Malformed OpSwitch instruction in %s: %s\\n" %
+                        sys.stderr.write("Malformed OpSwitch instruction in %s: %s\n" %
                                 (filename, line))
                         raise SystemExit(1)
                     switch_case_count += operand_count // 2
                 if switch_case_count != expect_switch_case_count:
-                    sys.stderr.write("Expected %u bounded switch cases in %s; found %u.\\n" %
+                    sys.stderr.write("Expected %u bounded switch cases in %s; found %u.\n" %
                             (expect_switch_case_count, filename, switch_case_count))
                     raise SystemExit(1)
             if expect_sample_count is not None:
                 sample_count = sum(1 for line in assembly.splitlines()
                         if "OpImageSampleExplicitLod " in line or "OpImageSampleImplicitLod " in line)
                 if sample_count != expect_sample_count:
-                    sys.stderr.write("Expected %u bounded sample operations in %s; found %u.\\n" %
+                    sys.stderr.write("Expected %u bounded sample operations in %s; found %u.\n" %
                             (expect_sample_count, filename, sample_count))
                     raise SystemExit(1)
             if expect_explicit_grad_count is not None:
                 explicit_grad_count = sum(1 for line in assembly.splitlines()
                         if "OpImageSampleExplicitLod " in line and " Grad " in line)
                 if explicit_grad_count != expect_explicit_grad_count:
-                    sys.stderr.write("Expected %u explicit-gradient sample operations in %s; found %u.\\n" %
+                    sys.stderr.write("Expected %u explicit-gradient sample operations in %s; found %u.\n" %
                             (expect_explicit_grad_count, filename, explicit_grad_count))
                     raise SystemExit(1)
             if expect_lod_sample_count is not None:
                 lod_sample_count = sum(1 for line in assembly.splitlines()
                         if "OpImageSampleExplicitLod " in line and " Lod " in line)
                 if lod_sample_count != expect_lod_sample_count:
-                    sys.stderr.write("Expected %u explicit-LOD sample operations in %s; found %u.\\n" %
+                    sys.stderr.write("Expected %u explicit-LOD sample operations in %s; found %u.\n" %
                             (expect_lod_sample_count, filename, lod_sample_count))
                     raise SystemExit(1)
             if expect_dref_gather_count is not None:
                 dref_gather_count = sum(1 for line in assembly.splitlines()
                         if "OpImageDrefGather " in line)
                 if dref_gather_count != expect_dref_gather_count:
-                    sys.stderr.write("Expected %u bounded comparison gather operations in %s; found %u.\\n" %
+                    sys.stderr.write("Expected %u bounded comparison gather operations in %s; found %u.\n" %
                             (expect_dref_gather_count, filename, dref_gather_count))
                     raise SystemExit(1)
             if expect_dref_grad_count is not None:
                 dref_grad_count = sum(1 for line in assembly.splitlines()
                         if "OpImageSampleDrefExplicitLod " in line and " Grad " in line)
                 if dref_grad_count != expect_dref_grad_count:
-                    sys.stderr.write("Expected %u explicit-gradient depth-compare samples in %s; found %u.\\n" %
+                    sys.stderr.write("Expected %u explicit-gradient depth-compare samples in %s; found %u.\n" %
                             (expect_dref_grad_count, filename, dref_grad_count))
                     raise SystemExit(1)
             if expect_dref_lod_count is not None:
                 dref_lod_count = sum(1 for line in assembly.splitlines()
                         if "OpImageSampleDrefExplicitLod " in line and " Lod " in line)
                 if dref_lod_count != expect_dref_lod_count:
-                    sys.stderr.write("Expected %u explicit-LOD depth-compare samples in %s; found %u.\\n" %
+                    sys.stderr.write("Expected %u explicit-LOD depth-compare samples in %s; found %u.\n" %
                             (expect_dref_lod_count, filename, dref_lod_count))
                     raise SystemExit(1)
             if expect_gather_count is not None:
                 gather_count = sum(1 for line in assembly.splitlines()
                         if "OpImageGather " in line)
                 if gather_count != expect_gather_count:
-                    sys.stderr.write("Expected %u bounded gather operations in %s; found %u.\\n" %
+                    sys.stderr.write("Expected %u bounded gather operations in %s; found %u.\n" %
                             (expect_gather_count, filename, gather_count))
                     raise SystemExit(1)
             if expect_loop is not None:
@@ -189,10 +189,10 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
                 sys.stderr.write("Expected OpImageWrite in bounded TextureStore case %s.\n" % filename)
                 raise SystemExit(1)
             if expect_atomic and expect_atomic not in assembly:
-                sys.stderr.write("Expected %s in bounded atomic case %s.\\n" % (expect_atomic, filename))
+                sys.stderr.write("Expected %s in bounded atomic case %s.\n" % (expect_atomic, filename))
                 raise SystemExit(1)
             if expect_atomic_count is not None and assembly.count(expect_atomic or "OpAtomicIAdd") < expect_atomic_count:
-                sys.stderr.write("Expected at least %u %s operations in bounded atomic case %s; found %u.\\n" %
+                sys.stderr.write("Expected at least %u %s operations in bounded atomic case %s; found %u.\n" %
                         (expect_atomic_count, expect_atomic or "OpAtomicIAdd", filename,
                          assembly.count(expect_atomic or "OpAtomicIAdd")))
                 raise SystemExit(1)
@@ -200,21 +200,21 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
                 # The disassembler spells the GLSL.std.450 unsigned minimum
                 # as an OpExtInst with the instruction name "UMin", not
                 # as a core instruction named "OpUMin".
-                sys.stderr.write("Expected GLSL.std.450 UMin to clamp the bounded descriptor index in %s.\\n" % filename)
+                sys.stderr.write("Expected GLSL.std.450 UMin to clamp the bounded descriptor index in %s.\n" % filename)
                 raise SystemExit(1)
             if expect_select and "OpSelect" not in assembly:
-                sys.stderr.write("Expected OpSelect pointer selection in bounded SSBO case %s.\\n" % filename)
+                sys.stderr.write("Expected OpSelect pointer selection in bounded SSBO case %s.\n" % filename)
                 raise SystemExit(1)
             if expect_query and "OpImageQuerySizeLod" not in assembly:
                 sys.stderr.write("Expected OpImageQuerySizeLod in bounded GetDimensions case %s.\n" % filename)
                 raise SystemExit(1)
             if expect_lod_query and assembly.count("OpImageQueryLod") < 12:
-                sys.stderr.write("Expected 12 bounded OpImageQueryLod operations in case %s.\\n" % filename)
+                sys.stderr.write("Expected 12 bounded OpImageQueryLod operations in case %s.\n" % filename)
                 raise SystemExit(1)
             if expect_lod_query_count is not None:
                 lod_query_count = assembly.count("OpImageQueryLod")
                 if lod_query_count != expect_lod_query_count:
-                    sys.stderr.write("Expected %u bounded OpImageQueryLod operations in case %s; found %u.\\n" %
+                    sys.stderr.write("Expected %u bounded OpImageQueryLod operations in case %s; found %u.\n" %
                             (expect_lod_query_count, filename, lod_query_count))
                     raise SystemExit(1)
     else:
