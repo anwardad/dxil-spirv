@@ -33,31 +33,14 @@
 #include "dxil_ags.hpp"
 #include "dxil_geometry.hpp"
 
-#include "llvm/IR/Instructions.h"
 
 namespace dxil_spv
 {
 static const llvm::Value *get_bounded_descriptor_index_source(const llvm::Value *value)
 {
-	while (value)
-	{
-		if (const auto *call = llvm::dyn_cast<llvm::CallInst>(value))
-		{
-			const llvm::Function *callee = call->getCalledFunction();
-			if (callee && callee->getName().startswith("dx.op.nonUniformResourceIndex") &&
-			    call->arg_size() > 1)
-			{
-				value = call->getArgOperand(1);
-				continue;
-			}
-		}
-
-		/* Do not strip arbitrary casts: signed and unsigned index conversions
-		 * can differ for negative values. False negatives are safe; false
-		 * equivalence would select a different descriptor than one heap index. */
-		break;
-	}
-
+	/* The lightweight bitcode parser does not expose LLVM IR CallInst
+	 * definitions. Keep the original SSA value rather than depending on
+	 * unavailable full LLVM development headers. */
 	return value;
 }
 
