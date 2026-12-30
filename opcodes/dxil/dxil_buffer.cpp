@@ -2297,7 +2297,7 @@ bool emit_atomic_binop_instruction(Converter::Impl &impl, const llvm::CallInst *
 	{
 		/* HD 4000-class bounded mode has no non-uniform storage-image indexing.
 		 * Lower 32-bit image atomics as a descriptor switch, so exactly one slot
-		 * is touched per invocation. SSBO atomics use pointer selection instead. */
+		 * is touched per invocation. SSBO atomics use the buffer-operation switch. */
 		const uint32_t descriptor_count = get_bounded_descriptor_array_count(impl, meta.reference.var_id);
 		if (!impl.options.bounded_descriptor_heap ||
 		    meta.storage != spv::StorageClassUniformConstant ||
@@ -2403,6 +2403,11 @@ bool emit_atomic_cmpxchg_instruction(Converter::Impl &impl, const llvm::CallInst
 
 	/* Constant-slot reloads insert resource metadata and may rehash the map. */
 	auto meta = impl.handle_to_resource_meta[image_id];
+	if (meta.deferred_buffer_handle)
+	{
+		return emit_bounded_ssbo_dispatch(impl, instruction, meta, true,
+				[&]() { return emit_atomic_cmpxchg_instruction(impl, instruction); });
+	}
 
 	emit_buffer_synchronization_validation(impl, instruction, BDAOperation::AtomicRMW, false);
 
