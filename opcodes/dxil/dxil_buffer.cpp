@@ -33,6 +33,7 @@
 #include "node.hpp"
 #include "node_pool.hpp"
 
+#include <functional>
 #include <utility>
 
 namespace dxil_spv
@@ -45,10 +46,9 @@ static bool begin_bounded_atomic_dispatch(Converter::Impl &impl, spv::Id descrip
                                           uint32_t descriptor_count,
                                           Vector<CFGNode *> &case_nodes, CFGNode *&merge_node);
 
-template <typename Callback>
 static bool emit_bounded_ssbo_dispatch(Converter::Impl &impl, const llvm::CallInst *instruction,
                                       const Converter::Impl::ResourceMeta &meta,
-                                      bool has_result, Callback &&callback);
+                                      bool has_result, const std::function<bool()> &callback);
 
 static bool type_needs_storage_16bit_cast(Converter::Impl &impl, const llvm::Type *element_type)
 {
@@ -2099,10 +2099,9 @@ static bool build_bounded_ssbo_case_meta(
 	return true;
 }
 
-template <typename Callback>
 static bool emit_bounded_ssbo_dispatch(Converter::Impl &impl, const llvm::CallInst *instruction,
                                       const Converter::Impl::ResourceMeta &input_meta,
-                                      bool has_result, Callback &&callback)
+                                      bool has_result, const std::function<bool()> &callback)
 {
 	/* Copy before inserting new metadata entries, which can rehash the map. */
 	auto meta = input_meta;
