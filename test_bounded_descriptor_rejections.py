@@ -11,7 +11,7 @@ dxc, converter = sys.argv[1:]
 root = os.path.join(os.path.dirname(__file__), "shaders")
 
 
-def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None, expect_switch=None, expect_loop=None, expect_grad=None, expect_bias_scale=False, expect_fetch=False, expect_write=False, expect_query=False, expect_phi=True, expect_atomic=None, expect_error=None, expect_lod_query=False):
+def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None, expect_switch=None, expect_loop=None, expect_grad=None, expect_bias_scale=False, expect_fetch=False, expect_write=False, expect_query=False, expect_phi=True, expect_atomic=None, expect_error=None, expect_lod_query=False, expect_array_lengths=None):
     source_dir = source_dir or ("bounded-descriptor" if expect_success else "bounded-descriptor-reject")
     source = os.path.join(root, source_dir, filename)
     dxil = os.path.join(temp, filename + ".dxil")
@@ -38,6 +38,25 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
         if expect_switch is not None or expect_loop is not None:
             with open(output, "r", encoding="utf-8") as assembly_file:
                 assembly = assembly_file.read()
+            if expect_array_lengths:
+                constants = {}
+                array_lengths = set()
+                for line in assembly.splitlines():
+                    if " = OpConstant %uint " in line:
+                        parts = line.split()
+                        try:
+                            constants[parts[0]] = int(parts[-1])
+                        except ValueError:
+                            pass
+                    elif " = OpTypeArray " in line:
+                        length_id = line.split()[-1]
+                        if length_id in constants:
+                            array_lengths.add(constants[length_id])
+                missing = set(expect_array_lengths) - array_lengths
+                if missing:
+                    sys.stderr.write("Expected bounded descriptor array lengths %s in %s; found %s.\\n" %
+                            (sorted(missing), filename, sorted(array_lengths)))
+                    raise SystemExit(1)
             if expect_switch is not None:
                 has_switch = "OpSwitch" in assembly
                 if has_switch != expect_switch:
@@ -113,7 +132,7 @@ with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "nonuniform-texture-atomic-umax.hlsl", True, "Texture unsigned atomic max", "divergent Texture2D InterlockedMax unsigned fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_atomic="OpAtomicUMax")
     compile_case(temp, "nonuniform-texture-atomic-add-2d-array.hlsl", True, "Texture2DArray atomic", "divergent Texture2DArray InterlockedAdd fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_atomic="OpAtomicIAdd")
     compile_case(temp, "nonuniform-texture-atomic-add-3d.hlsl", True, "Texture3D atomic", "divergent Texture3D InterlockedAdd fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_atomic="OpAtomicIAdd")
-    compile_case(temp, "nonuniform-texture-sampler-shared-index.hlsl", True, "shared-index texture and sampler", "shared-index divergent texture and sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True)
+    compile_case(temp, "nonuniform-texture-sampler-shared-index.hlsl", True, "shared-index texture and sampler", "shared-index divergent texture and sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True, expect_array_lengths=(15, 16))
     compile_case(temp, "nonuniform-texture-sampler-shared-index-sample-grad.hlsl", True, "shared-index SampleGrad", "shared-index divergent SampleGrad fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
     compile_case(temp, "nonuniform-texture-sampler-shared-index-gather.hlsl", True, "shared-index TextureGather", "shared-index divergent TextureGather fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
     compile_case(temp, "nonuniform-texture-sampler-calculate-lod.hlsl", True, "CalculateLOD", "shared-index divergent CalculateLOD fallback", source_dir="bounded-descriptor-reject", expect_lod_query=True)
