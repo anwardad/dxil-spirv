@@ -714,7 +714,8 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 				 meta.descriptor_index_value != sampler_meta.descriptor_index_value);
 		if (independent_indices && opcode != DXIL::Op::Sample &&
 		    opcode != DXIL::Op::SampleLevel && opcode != DXIL::Op::SampleBias &&
-		    opcode != DXIL::Op::SampleCmpLevelZero)
+		    opcode != DXIL::Op::SampleCmp && opcode != DXIL::Op::SampleCmpBias &&
+		    opcode != DXIL::Op::SampleCmpLevel && opcode != DXIL::Op::SampleCmpLevelZero)
 		{
 			LOGE("Bounded independent texture/sampler indices do not support this sampling opcode yet.\\n");
 			return false;
