@@ -1320,6 +1320,7 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 
 	auto storage = get_resource_storage_class(impl, base_resource_id);
 	bool deferred_sampling_handle = false;
+	bool deferred_buffer_handle = false;
 	is_non_uniform = false;
 
 	// If we index based on SBT, we must assume non-uniform, even for resources
@@ -1422,9 +1423,10 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 			}
 			else
 			{
-				resource_id = build_bounded_descriptor_pointer_select(
-						impl, resource_id, type_id, offset_id,
-						get_bounded_descriptor_array_count(impl, resource_id));
+				/* Do not select StorageBuffer pointers. SPIRV-Cross cannot lower
+				 * VariablePointers to GLSL. Keep a slot-zero placeholder and let
+				 * each buffer operation dispatch through constant-index cases. */
+				deferred_buffer_handle = true;
 				is_non_uniform = false;
 			}
 		}
@@ -1461,7 +1463,7 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 			impl.add(assert_op);
 		}
 
-		op->add_id(deferred_sampling_handle ? builder.makeUintConstant(0) : offset_id);
+		op->add_id((deferred_sampling_handle || deferred_buffer_handle) ? builder.makeUintConstant(0) : offset_id);
 
 		if (resource_id == base_resource_id)
 		{
@@ -1489,6 +1491,7 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 		else
 		{
 			*value_id = resource_id;
+			impl.handle_to_resource_meta[resource_id].deferred_buffer_handle = deferred_buffer_handle;
 			impl.rewrite_value(instruction, resource_id);
 
 			// Generally, we want to add NonUniformEXT after access chain for UBO/SSBO,
@@ -1894,9 +1897,11 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 				offset_id = 0;
 
 			bool deferred_sampling_handle = impl.handle_to_resource_meta[loaded_id].deferred_sampling_handle;
+			bool deferred_buffer_handle = impl.handle_to_resource_meta[loaded_id].deferred_buffer_handle;
 			auto &meta = impl.handle_to_resource_meta[loaded_id];
 			meta = incoming_meta;
 			meta.deferred_sampling_handle = deferred_sampling_handle;
+			meta.deferred_buffer_handle = deferred_buffer_handle;
 			meta.reference = reference;
 			meta.descriptor_index_id = descriptor_index_id;
 			meta.descriptor_index_value = get_bounded_descriptor_index_source(instruction_offset);
@@ -2025,9 +2030,11 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			 * base UAV declaration otherwise loses the bounded TextureStore
 			 * dispatch marker and leaves the placeholder slot-zero handle live. */
 			bool deferred_sampling_handle = impl.handle_to_resource_meta[loaded_id].deferred_sampling_handle;
+			bool deferred_buffer_handle = impl.handle_to_resource_meta[loaded_id].deferred_buffer_handle;
 			auto &meta = impl.handle_to_resource_meta[loaded_id];
 			meta = incoming_meta;
 			meta.deferred_sampling_handle = deferred_sampling_handle;
+			meta.deferred_buffer_handle = deferred_buffer_handle;
 			meta.reference = reference;
 			meta.descriptor_index_id = descriptor_index_id;
 			meta.descriptor_index_value = get_bounded_descriptor_index_source(instruction_offset);
