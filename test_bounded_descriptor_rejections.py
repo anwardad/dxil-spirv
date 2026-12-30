@@ -35,7 +35,8 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
             sys.stderr.write(result.stdout)
             raise SystemExit(1)
         print("Correctly accepted %s descriptor access." % (success_description or ("wave-uniform " + resource_kind)))
-        if expect_switch is not None or expect_loop is not None:
+        if (expect_switch is not None or expect_loop is not None or expect_array_lengths or
+                expect_atomic or expect_atomic_count is not None or expect_clamp or expect_select):
             with open(output, "r", encoding="utf-8") as assembly_file:
                 assembly = assembly_file.read()
             if expect_array_lengths:
