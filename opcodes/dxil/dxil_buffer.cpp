@@ -1917,9 +1917,11 @@ spv::Id emit_atomic_access_chain(Converter::Impl &impl,
  * selecting opaque image handles with OpSelect, each case reloads one
  * constant descriptor slot and performs exactly one atomic operation. */
 static bool begin_bounded_atomic_dispatch(Converter::Impl &impl, spv::Id descriptor_index_id,
+                                          uint32_t descriptor_count,
                                           Vector<CFGNode *> &case_nodes, CFGNode *&merge_node)
 {
-	if (!impl.current_node_pool || !impl.current_cfg_node || !impl.current_block || !descriptor_index_id)
+	if (!impl.current_node_pool || !impl.current_cfg_node || !impl.current_block ||
+	    !descriptor_index_id || !descriptor_count || descriptor_count > 256)
 	{
 		LOGE("Bounded atomic dispatch cannot access the active CFG node pool.\\n");
 		return false;
@@ -1945,8 +1947,8 @@ static bool begin_bounded_atomic_dispatch(Converter::Impl &impl, spv::Id descrip
 	dispatch_node->ir.terminator.conditional_id = descriptor_index_id;
 
 	case_nodes.clear();
-	case_nodes.reserve(256);
-	for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+	case_nodes.reserve(descriptor_count);
+	for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 		case_nodes.push_back(impl.current_node_pool->create_node());
 
 	Terminator::Case default_case = {};
@@ -1955,7 +1957,7 @@ static bool begin_bounded_atomic_dispatch(Converter::Impl &impl, spv::Id descrip
 	dispatch_node->ir.terminator.cases.push_back(default_case);
 	dispatch_node->add_branch(case_nodes[0]);
 
-	for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+	for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 	{
 		CFGNode *case_node = case_nodes[descriptor_index];
 		case_node->ir.terminator.type = Terminator::Type::Branch;
@@ -2083,9 +2085,10 @@ bool emit_atomic_binop_instruction(Converter::Impl &impl, const llvm::CallInst *
 		/* HD 4000-class bounded mode has no non-uniform storage-image indexing.
 		 * Lower 32-bit image atomics as a descriptor switch, so exactly one slot
 		 * is touched per invocation. SSBO atomics use pointer selection instead. */
+		const uint32_t descriptor_count = get_bounded_descriptor_array_count(impl, meta.reference.var_id);
 		if (!impl.options.bounded_descriptor_heap ||
 		    meta.storage != spv::StorageClassUniformConstant ||
-		    !meta.reference.bindless || !meta.descriptor_index_id || width != RawWidth::B32 ||
+		    !meta.reference.bindless || !meta.descriptor_index_id || !descriptor_count || width != RawWidth::B32 ||
 		    (meta.component_type != DXIL::ComponentType::I32 && meta.component_type != DXIL::ComponentType::U32))
 		{
 			LOGE("Bounded image atomic fallback requires a bindless 32-bit integer storage image and a saved descriptor index.\\n");
@@ -2094,7 +2097,7 @@ bool emit_atomic_binop_instruction(Converter::Impl &impl, const llvm::CallInst *
 
 		Vector<CFGNode *> case_nodes;
 		CFGNode *merge_node = nullptr;
-		if (!begin_bounded_atomic_dispatch(impl, meta.descriptor_index_id, case_nodes, merge_node))
+		if (!begin_bounded_atomic_dispatch(impl, meta.descriptor_index_id, descriptor_count, case_nodes, merge_node))
 			return false;
 
 		bool has_result = opcode != spv::OpAtomicStore;
@@ -2103,14 +2106,14 @@ bool emit_atomic_binop_instruction(Converter::Impl &impl, const llvm::CallInst *
 		{
 			result_phi.id = impl.get_id_for_value(instruction);
 			result_phi.type_id = impl.get_type_id(component_type, 1, 1);
-			result_phi.incoming.reserve(256);
+			result_phi.incoming.reserve(descriptor_count);
 		}
 
 		spv::Id value_id = 0;
 		if (opcode != spv::OpAtomicLoad)
 			value_id = impl.fixup_store_type_atomic(component_type, 1, impl.get_id_for_value(instruction->getOperand(6)));
 
-		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 		{
 			CFGNode *case_node = case_nodes[descriptor_index];
 			impl.current_cfg_node = case_node;
@@ -2228,9 +2231,10 @@ bool emit_atomic_cmpxchg_instruction(Converter::Impl &impl, const llvm::CallInst
 
 	if (meta.deferred_sampling_handle)
 	{
+		const uint32_t descriptor_count = get_bounded_descriptor_array_count(impl, meta.reference.var_id);
 		if (!impl.options.bounded_descriptor_heap ||
 		    meta.storage != spv::StorageClassUniformConstant ||
-		    !meta.reference.bindless || !meta.descriptor_index_id || width != RawWidth::B32 ||
+		    !meta.reference.bindless || !meta.descriptor_index_id || !descriptor_count || width != RawWidth::B32 ||
 		    (meta.component_type != DXIL::ComponentType::I32 && meta.component_type != DXIL::ComponentType::U32))
 		{
 			LOGE("Bounded image compare-exchange fallback requires a bindless 32-bit integer storage image and a saved descriptor index.\\n");
@@ -2242,15 +2246,15 @@ bool emit_atomic_cmpxchg_instruction(Converter::Impl &impl, const llvm::CallInst
 
 		Vector<CFGNode *> case_nodes;
 		CFGNode *merge_node = nullptr;
-		if (!begin_bounded_atomic_dispatch(impl, meta.descriptor_index_id, case_nodes, merge_node))
+		if (!begin_bounded_atomic_dispatch(impl, meta.descriptor_index_id, descriptor_count, case_nodes, merge_node))
 			return false;
 
 		PHI result_phi = {};
 		result_phi.id = impl.get_id_for_value(instruction);
 		result_phi.type_id = impl.get_type_id(component_type, 1, 1);
-		result_phi.incoming.reserve(256);
+		result_phi.incoming.reserve(descriptor_count);
 
-		for (uint32_t descriptor_index = 0; descriptor_index < 256; descriptor_index++)
+		for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 		{
 			CFGNode *case_node = case_nodes[descriptor_index];
 			impl.current_cfg_node = case_node;
