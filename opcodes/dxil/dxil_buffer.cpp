@@ -2127,7 +2127,8 @@ static bool emit_bounded_ssbo_dispatch(Converter::Impl &impl, const llvm::CallIn
 	if (has_result)
 	{
 		result_phi.id = original_result_id;
-		result_phi.type_id = impl.get_type_id(instruction->getType());
+		/* Buffer-load lowering may replace a DXIL resource-result struct with
+		 * a scalar/vector value. Derive the PHI type from the emitted case value. */
 		result_phi.incoming.reserve(descriptor_count);
 	}
 
@@ -2169,6 +2170,16 @@ static bool emit_bounded_ssbo_dispatch(Converter::Impl &impl, const llvm::CallIn
 			IncomingValue incoming = {};
 			incoming.block = case_node;
 			incoming.id = impl.get_id_for_value(instruction);
+			spv::Id incoming_type_id = impl.get_type_id(incoming.id);
+			if (!result_phi.type_id)
+				result_phi.type_id = incoming_type_id;
+			else if (result_phi.type_id != incoming_type_id)
+			{
+				LOGE("Bounded SSBO switch cases produced incompatible result types.\\n");
+				impl.value_map[handle_value] = original_handle_id;
+				impl.value_map[instruction] = original_result_id;
+				return false;
+			}
 			result_phi.incoming.push_back(incoming);
 		}
 
