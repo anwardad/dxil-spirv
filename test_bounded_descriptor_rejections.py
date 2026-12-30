@@ -40,22 +40,34 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
             with open(output, "r", encoding="utf-8") as assembly_file:
                 assembly = assembly_file.read()
             if expect_array_lengths:
-                constants = {}
-                array_length_ids = []
+                # SPIR-V assembly refers to result types by numeric IDs (for
+                # example, "%5"), not necessarily friendly names such as
+                # "%uint". Resolve integer type IDs before reading array-size
+                # constants so this check is independent of ID spelling.
+                integer_type_ids = set()
                 for line in assembly.splitlines():
-                    if " = OpConstant %uint " in line:
-                        parts = line.split()
+                    parts = line.split()
+                    if len(parts) >= 4 and parts[1:3] == ["=", "OpTypeInt"]:
+                        integer_type_ids.add(parts[0])
+
+                constants = {}
+                for line in assembly.splitlines():
+                    parts = line.split()
+                    if (len(parts) >= 5 and parts[1:3] == ["=", "OpConstant"]
+                            and parts[3] in integer_type_ids):
                         try:
-                            constants[parts[0]] = int(parts[-1])
+                            constants[parts[0]] = int(parts[4], 0)
                         except ValueError:
                             pass
-                    elif " = OpTypeArray " in line:
-                        array_length_ids.append(line.split()[-1])
-                array_lengths = {
-                    constants[length_id]
-                    for length_id in array_length_ids
-                    if length_id in constants
-                }
+
+                array_lengths = set()
+                for line in assembly.splitlines():
+                    parts = line.split()
+                    if len(parts) >= 5 and parts[1:3] == ["=", "OpTypeArray"]:
+                        length_id = parts[-1]
+                        if length_id in constants:
+                            array_lengths.add(constants[length_id])
+
                 missing = set(expect_array_lengths) - array_lengths
                 if missing:
                     sys.stderr.write("Expected bounded descriptor array lengths %s in %s; found %s.\\n" %
