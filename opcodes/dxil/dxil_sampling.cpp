@@ -2885,24 +2885,46 @@ bool emit_calculate_lod_instruction(Converter::Impl &impl, const llvm::CallInst 
 
 	if (deferred_image || deferred_sampler)
 	{
-		if (!impl.options.bounded_descriptor_heap ||
-		    (deferred_image && deferred_sampler &&
-		     (!image_meta.descriptor_index_value || image_meta.descriptor_index_value != sampler_meta.descriptor_index_value)))
+		bool independent_indices = deferred_image && deferred_sampler &&
+				(!image_meta.descriptor_index_value ||
+				 image_meta.descriptor_index_value != sampler_meta.descriptor_index_value);
+		if (!impl.options.bounded_descriptor_heap)
 		{
-			LOGE("Bounded CalculateLOD cannot lower independently divergent texture and sampler handles.\\n");
+			LOGE("Bounded CalculateLOD requires bounded descriptor heap mode.\\n");
 			return false;
 		}
-
-		spv::Id descriptor_index_id = deferred_image ?
-		        image_meta.descriptor_index_id : sampler_meta.descriptor_index_id;
-		if (!descriptor_index_id)
+		uint32_t image_descriptor_count = 0;
+		uint32_t sampler_descriptor_count = 0;
+		uint32_t descriptor_count = 0;
+		spv::Id descriptor_index_id = 0;
+		if (independent_indices)
+		{
+			image_descriptor_count = get_bounded_descriptor_array_count(impl, image_meta.reference.var_id);
+			sampler_descriptor_count = get_bounded_descriptor_array_count(impl, sampler_meta.reference.var_id);
+			if (!image_descriptor_count || !sampler_descriptor_count ||
+			    image_descriptor_count > 256 / sampler_descriptor_count)
+			{
+				LOGE("Bounded independent CalculateLOD texture/sampler descriptor product is invalid or exceeds 256 slots.\\n");
+				return false;
+			}
+			descriptor_count = image_descriptor_count * sampler_descriptor_count;
+			descriptor_index_id = build_bounded_combined_sampling_index(
+					impl, image_meta.descriptor_index_id, image_descriptor_count,
+					sampler_meta.descriptor_index_id, sampler_descriptor_count);
+		}
+		else
+		{
+			descriptor_index_id = deferred_image ?
+			        image_meta.descriptor_index_id : sampler_meta.descriptor_index_id;
+			if (!descriptor_index_id)
+				return false;
+			descriptor_count = get_bounded_sampling_descriptor_count(
+					impl, image_meta, sampler_meta, deferred_image, deferred_sampler);
+			if (deferred_image && deferred_sampler)
+				descriptor_index_id = clamp_bounded_descriptor_index(impl, descriptor_index_id, descriptor_count);
+		}
+		if (!descriptor_index_id || !descriptor_count)
 			return false;
-		const uint32_t descriptor_count = get_bounded_sampling_descriptor_count(
-				impl, image_meta, sampler_meta, deferred_image, deferred_sampler);
-		if (!descriptor_count)
-			return false;
-		if (deferred_image && deferred_sampler)
-			descriptor_index_id = clamp_bounded_descriptor_index(impl, descriptor_index_id, descriptor_count);
 
 		uint32_t bounded_num_coords_full = 0, bounded_num_coords = 0;
 		if (!get_image_dimensions(impl, image_id, &bounded_num_coords_full, &bounded_num_coords) ||
@@ -2931,13 +2953,17 @@ bool emit_calculate_lod_instruction(Converter::Impl &impl, const llvm::CallInst 
 
 		for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
 		{
+			uint32_t image_slot = independent_indices
+					? descriptor_index / sampler_descriptor_count : descriptor_index;
+			uint32_t sampler_slot = independent_indices
+					? descriptor_index % sampler_descriptor_count : descriptor_index;
 			spv::Id slot_image_id = image_id;
 			spv::Id slot_sampler_id = sampler_id;
 			if (deferred_image &&
-			    !build_bounded_constant_index_resource_handle(impl, image_meta, descriptor_index, &slot_image_id))
+			    !build_bounded_constant_index_resource_handle(impl, image_meta, image_slot, &slot_image_id))
 				return false;
 			if (deferred_sampler &&
-			    !build_bounded_constant_index_resource_handle(impl, sampler_meta, descriptor_index, &slot_sampler_id))
+			    !build_bounded_constant_index_resource_handle(impl, sampler_meta, sampler_slot, &slot_sampler_id))
 				return false;
 
 			spv::Id sampled_image = impl.build_sampled_image(slot_image_id, slot_sampler_id, false);

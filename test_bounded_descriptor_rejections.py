@@ -11,7 +11,7 @@ dxc, converter = sys.argv[1:]
 root = os.path.join(os.path.dirname(__file__), "shaders")
 
 
-def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None, expect_switch=None, expect_loop=None, expect_grad=None, expect_bias_scale=False, expect_fetch=False, expect_write=False, expect_query=False, expect_phi=True, expect_atomic=None, expect_error=None, expect_lod_query=False, expect_array_lengths=None, expect_atomic_count=None, expect_clamp=False, expect_select=False, expect_switch_case_count=None, expect_sample_count=None, expect_explicit_grad_count=None, expect_gather_count=None, expect_lod_sample_count=None, expect_dref_lod_count=None, expect_dref_grad_count=None, expect_dref_gather_count=None):
+def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None, expect_switch=None, expect_loop=None, expect_grad=None, expect_bias_scale=False, expect_fetch=False, expect_write=False, expect_query=False, expect_phi=True, expect_atomic=None, expect_error=None, expect_lod_query=False, expect_array_lengths=None, expect_atomic_count=None, expect_clamp=False, expect_select=False, expect_switch_case_count=None, expect_sample_count=None, expect_explicit_grad_count=None, expect_gather_count=None, expect_lod_sample_count=None, expect_dref_lod_count=None, expect_dref_grad_count=None, expect_dref_gather_count=None, expect_lod_query_count=None):
     source_dir = source_dir or ("bounded-descriptor" if expect_success else "bounded-descriptor-reject")
     source = os.path.join(root, source_dir, filename)
     dxil = os.path.join(temp, filename + ".dxil")
@@ -39,7 +39,8 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
                 expect_atomic or expect_atomic_count is not None or expect_clamp or expect_select or
                 expect_explicit_grad_count is not None or expect_gather_count is not None or
                 expect_lod_sample_count is not None or expect_dref_lod_count is not None or
-                expect_dref_grad_count is not None or expect_dref_gather_count is not None):
+                expect_dref_grad_count is not None or expect_dref_gather_count is not None or
+                expect_lod_query_count is not None):
             with open(output, "r", encoding="utf-8") as assembly_file:
                 assembly = assembly_file.read()
             if expect_array_lengths:
@@ -210,6 +211,12 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
             if expect_lod_query and assembly.count("OpImageQueryLod") < 12:
                 sys.stderr.write("Expected 12 bounded OpImageQueryLod operations in case %s.\\n" % filename)
                 raise SystemExit(1)
+            if expect_lod_query_count is not None:
+                lod_query_count = assembly.count("OpImageQueryLod")
+                if lod_query_count != expect_lod_query_count:
+                    sys.stderr.write("Expected %u bounded OpImageQueryLod operations in case %s; found %u.\\n" %
+                            (expect_lod_query_count, filename, lod_query_count))
+                    raise SystemExit(1)
     else:
         expected = expect_error or "Bounded descriptor heap mode cannot lower this non-uniform resource type."
         sampling_only = "Bounded descriptor handle is sampling-only."
@@ -250,6 +257,7 @@ with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "nonuniform-texture-sampler-independent-indices-sample-grad.hlsl", True, "independent SampleGrad texture and sampler indices", "independent divergent texture and sampler SampleGrad fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_array_lengths=(15, 12), expect_switch_case_count=179, expect_sample_count=180, expect_explicit_grad_count=180)
     compile_case(temp, "nonuniform-texture-sampler-independent-indices-gather.hlsl", True, "independent TextureGather texture and sampler indices", "independent divergent texture and sampler Gather fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_array_lengths=(15, 12), expect_switch_case_count=179, expect_gather_count=180)
     compile_case(temp, "nonuniform-texture-sampler-independent-indices-gather-cmp.hlsl", True, "independent TextureGatherCmp texture and sampler indices", "independent divergent texture and sampler GatherCmp fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_array_lengths=(15, 12), expect_switch_case_count=179, expect_dref_gather_count=180)
+    compile_case(temp, "nonuniform-texture-sampler-independent-indices-calculate-lod.hlsl", True, "independent CalculateLOD texture and sampler indices", "independent divergent texture and sampler CalculateLOD fallback", source_dir="bounded-descriptor-reject", expect_array_lengths=(15, 12), expect_lod_query_count=180)
     compile_case(temp, "nonuniform-texture-sampler-independent-indices-sample-level.hlsl", True, "independent SampleLevel texture and sampler indices", "independent divergent texture and sampler SampleLevel fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_array_lengths=(15, 12), expect_switch_case_count=179, expect_sample_count=180, expect_lod_sample_count=180)
     compile_case(temp, "nonuniform-texture-sampler-independent-indices-sample-bias.hlsl", True, "independent SampleBias texture and sampler indices", "independent divergent texture and sampler SampleBias fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True, expect_array_lengths=(15, 12), expect_switch_case_count=179, expect_sample_count=180, expect_explicit_grad_count=180, expect_bias_scale=True)
     compile_case(temp, "nonuniform-texture-sampler-independent-indices-sample-cmp-level-zero.hlsl", True, "independent SampleCmpLevelZero texture and sampler indices", "independent divergent texture and sampler SampleCmpLevelZero fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_array_lengths=(15, 12), expect_switch_case_count=179, expect_dref_lod_count=180)
