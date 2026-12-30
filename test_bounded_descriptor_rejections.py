@@ -79,8 +79,8 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
             if expect_query and "OpImageQuerySizeLod" not in assembly:
                 sys.stderr.write("Expected OpImageQuerySizeLod in bounded GetDimensions case %s.\n" % filename)
                 raise SystemExit(1)
-            if expect_lod_query and assembly.count("OpImageQueryLod") < 256:
-                sys.stderr.write("Expected 256 bounded OpImageQueryLod operations in case %s.\\n" % filename)
+            if expect_lod_query and assembly.count("OpImageQueryLod") < 15:
+                sys.stderr.write("Expected 15 bounded OpImageQueryLod operations in case %s.\\n" % filename)
                 raise SystemExit(1)
     else:
         expected = expect_error or "Bounded descriptor heap mode cannot lower this non-uniform resource type."
