@@ -41,12 +41,6 @@ static const llvm::Value *get_bounded_descriptor_index_source(const llvm::Value 
 {
 	while (value)
 	{
-		if (const auto *cast = llvm::dyn_cast<llvm::CastInst>(value))
-		{
-			value = cast->getOperand(0);
-			continue;
-		}
-
 		if (const auto *call = llvm::dyn_cast<llvm::CallInst>(value))
 		{
 			const llvm::Function *callee = call->getCalledFunction();
@@ -58,6 +52,9 @@ static const llvm::Value *get_bounded_descriptor_index_source(const llvm::Value 
 			}
 		}
 
+		/* Do not strip arbitrary casts: signed and unsigned index conversions
+		 * can differ for negative values. False negatives are safe; false
+		 * equivalence would select a different descriptor than one heap index. */
 		break;
 	}
 
