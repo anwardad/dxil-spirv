@@ -581,6 +581,8 @@ struct Converter::Impl
 		spv::Id index_offset_id;
 		/* Descriptor-array element selected when this opaque handle was loaded. */
 		spv::Id descriptor_index_id;
+		/* Original DXIL-side index expression, normalized across NURI wrappers. */
+		const llvm::Value *descriptor_index_value = nullptr;
 		ResourceMetaInstrumentation instrumentation;
 	};
 	UnorderedMap<spv::Id, ResourceMeta> handle_to_resource_meta;
