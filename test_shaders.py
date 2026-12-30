@@ -295,7 +295,30 @@ def cross_compile_dxil(shader, args, paths, is_asm):
     if '.no-feed-raster.' in shader:
         hlsl_cmd += ['--disable-feed-rasterizer']
 
-    subprocess.check_call(hlsl_cmd)
+    print('[test_shaders] Running converter:', repr(hlsl_cmd), flush=True)
+    try:
+        subprocess.check_call(hlsl_cmd)
+    except subprocess.CalledProcessError as error:
+        if not is_asm and os.path.exists(dxil_path):
+            failure_dir = os.path.join(os.getcwd(), 'test-failures')
+            os.makedirs(failure_dir, exist_ok=True)
+            failure_dxil = os.path.join(failure_dir, os.path.basename(shader) + '.dxil')
+            shutil.copy2(dxil_path, failure_dxil)
+            print('[test_shaders] Preserved failing DXIL:', failure_dxil, flush=True)
+            try:
+                dump = subprocess.run([paths.dxc, '-dumpbin', dxil_path],
+                                      check=True, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, universal_newlines=True)
+                dump_path = failure_dxil + '.txt'
+                with open(dump_path, 'w') as f:
+                    f.write(dump.stdout)
+                print('[test_shaders] DXIL disassembly follows:', flush=True)
+                print(dump.stdout, flush=True)
+            except Exception as dump_error:
+                print('[test_shaders] DXIL disassembly failed:', dump_error, flush=True)
+        print('[test_shaders] Converter failed for shader:', shader, flush=True)
+        print('[test_shaders] Converter exit status:', error.returncode, flush=True)
+        raise
     if is_asm:
         return glsl_path
     else:
@@ -362,7 +385,7 @@ def regression_check(shader, glsl, args):
 def test_shader(shader, args, paths):
     joined_path = os.path.join(shader[0], shader[1])
 
-    print('Testing shader:', joined_path)
+    print('Testing shader:', joined_path, flush=True)
 
     if joined_path.endswith('.dxil') or joined_path.endswith('.dxbc'):
         glsl = cross_compile_dxil(joined_path, args, paths, True)
