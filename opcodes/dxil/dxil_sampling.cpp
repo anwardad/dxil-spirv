@@ -36,6 +36,19 @@
 
 namespace dxil_spv
 {
+static spv::Id clamp_bounded_descriptor_index(Converter::Impl &impl,
+                                                   spv::Id descriptor_index_id,
+                                                   uint32_t descriptor_count)
+{
+	if (!descriptor_index_id || !descriptor_count)
+		return 0;
+
+	auto *clamp = impl.allocate(spv::OpUMin, impl.builder().makeUintType(32));
+	clamp->add_ids({ descriptor_index_id, impl.builder().makeUintConstant(descriptor_count - 1) });
+	impl.add(clamp);
+	return clamp->id;
+}
+
 static uint32_t get_bounded_sampling_descriptor_count(
         Converter::Impl &impl, const Converter::Impl::ResourceMeta &image_meta,
         const Converter::Impl::ResourceMeta &sampler_meta,
@@ -665,7 +678,7 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 		 * reload the corresponding slot from each array. Independent indices
 		 * still require a Cartesian product and remain unsupported. */
 		if (deferred_image && deferred_sampler &&
-		    (!meta.descriptor_index_id || meta.descriptor_index_id != sampler_meta.descriptor_index_id))
+		    (!meta.descriptor_index_value || meta.descriptor_index_value != sampler_meta.descriptor_index_value))
 		{
 			LOGE("Bounded sampling fallback cannot lower two independently divergent opaque handles.\n");
 			return false;
@@ -700,6 +713,8 @@ bool emit_sample_instruction(DXIL::Op opcode, Converter::Impl &impl, const llvm:
 				impl, fallback_image_meta, fallback_sampler_meta, deferred_image, deferred_sampler);
 		if (!descriptor_count)
 			return false;
+		if (deferred_image && deferred_sampler)
+			descriptor_index_id = clamp_bounded_descriptor_index(impl, descriptor_index_id, descriptor_count);
 
 		bool explicit_lod_sampling = spv_op == spv::OpImageSampleExplicitLod ||
 		                             spv_op == spv::OpImageSampleDrefExplicitLod;
@@ -1161,7 +1176,7 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 			return false;
 		}
 		if (deferred_image && deferred_sampler &&
-		    (!meta.descriptor_index_id || meta.descriptor_index_id != sampler_meta.descriptor_index_id))
+		    (!meta.descriptor_index_value || meta.descriptor_index_value != sampler_meta.descriptor_index_value))
 		{
 			LOGE("Bounded SampleGrad fallback cannot lower two independently divergent opaque handles.\n");
 			return false;
@@ -1176,6 +1191,8 @@ bool emit_sample_grad_instruction(DXIL::Op opcode, Converter::Impl &impl, const 
 				impl, fallback_image_meta, fallback_sampler_meta, deferred_image, deferred_sampler);
 		if (!descriptor_count)
 			return false;
+		if (deferred_image && deferred_sampler)
+			descriptor_index_id = clamp_bounded_descriptor_index(impl, descriptor_index_id, descriptor_count);
 
 		spv::Id dref_id = comparison_sampling ? impl.get_id_for_value(instruction->getOperand(10)) : 0;
 		auto *target_type = get_composite_element_type(instruction->getType());
@@ -2159,8 +2176,8 @@ bool emit_texture_gather_instruction(bool compare, bool raw, Converter::Impl &im
 			return false;
 		}
 		if (image_meta.deferred_sampling_handle && sampler_meta.deferred_sampling_handle &&
-		    (!image_meta.descriptor_index_id ||
-		     image_meta.descriptor_index_id != sampler_meta.descriptor_index_id))
+		    (!image_meta.descriptor_index_value ||
+		     image_meta.descriptor_index_value != sampler_meta.descriptor_index_value))
 		{
 			LOGE("Bounded gather fallback cannot lower two independently divergent opaque handles.\n");
 			return false;
@@ -2175,6 +2192,8 @@ bool emit_texture_gather_instruction(bool compare, bool raw, Converter::Impl &im
 				image_meta.deferred_sampling_handle, sampler_meta.deferred_sampling_handle);
 		if (!descriptor_count)
 			return false;
+		if (image_meta.deferred_sampling_handle && sampler_meta.deferred_sampling_handle)
+			descriptor_index_id = clamp_bounded_descriptor_index(impl, descriptor_index_id, descriptor_count);
 
 		Vector<CFGNode *> case_nodes;
 		CFGNode *merge_node = nullptr;
@@ -2755,7 +2774,7 @@ bool emit_calculate_lod_instruction(Converter::Impl &impl, const llvm::CallInst 
 	{
 		if (!impl.options.bounded_descriptor_heap ||
 		    (deferred_image && deferred_sampler &&
-		     (!image_meta.descriptor_index_id || image_meta.descriptor_index_id != sampler_meta.descriptor_index_id)))
+		     (!image_meta.descriptor_index_value || image_meta.descriptor_index_value != sampler_meta.descriptor_index_value)))
 		{
 			LOGE("Bounded CalculateLOD cannot lower independently divergent texture and sampler handles.\\n");
 			return false;
@@ -2769,6 +2788,8 @@ bool emit_calculate_lod_instruction(Converter::Impl &impl, const llvm::CallInst 
 				impl, image_meta, sampler_meta, deferred_image, deferred_sampler);
 		if (!descriptor_count)
 			return false;
+		if (deferred_image && deferred_sampler)
+			descriptor_index_id = clamp_bounded_descriptor_index(impl, descriptor_index_id, descriptor_count);
 
 		uint32_t bounded_num_coords_full = 0, bounded_num_coords = 0;
 		if (!get_image_dimensions(impl, image_id, &bounded_num_coords_full, &bounded_num_coords) ||
