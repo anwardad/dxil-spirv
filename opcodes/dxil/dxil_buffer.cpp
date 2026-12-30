@@ -2081,9 +2081,10 @@ bool emit_atomic_binop_instruction(Converter::Impl &impl, const llvm::CallInst *
 		 * is touched per invocation. SSBO atomics use pointer selection instead. */
 		if (!impl.options.bounded_descriptor_heap ||
 		    meta.storage != spv::StorageClassUniformConstant ||
-		    !meta.reference.bindless || !meta.descriptor_index_id || width != RawWidth::B32)
+		    !meta.reference.bindless || !meta.descriptor_index_id || width != RawWidth::B32 ||
+		    (meta.component_type != DXIL::ComponentType::I32 && meta.component_type != DXIL::ComponentType::U32))
 		{
-			LOGE("Bounded image atomic fallback requires a bindless 32-bit storage image and a saved descriptor index.\\n");
+			LOGE("Bounded image atomic fallback requires a bindless 32-bit integer storage image and a saved descriptor index.\\n");
 			return false;
 		}
 
@@ -2225,9 +2226,10 @@ bool emit_atomic_cmpxchg_instruction(Converter::Impl &impl, const llvm::CallInst
 	{
 		if (!impl.options.bounded_descriptor_heap ||
 		    meta.storage != spv::StorageClassUniformConstant ||
-		    !meta.reference.bindless || !meta.descriptor_index_id || width != RawWidth::B32)
+		    !meta.reference.bindless || !meta.descriptor_index_id || width != RawWidth::B32 ||
+		    (meta.component_type != DXIL::ComponentType::I32 && meta.component_type != DXIL::ComponentType::U32))
 		{
-			LOGE("Bounded image compare-exchange fallback requires a bindless 32-bit storage image and a saved descriptor index.\\n");
+			LOGE("Bounded image compare-exchange fallback requires a bindless 32-bit integer storage image and a saved descriptor index.\\n");
 			return false;
 		}
 
