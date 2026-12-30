@@ -11,7 +11,7 @@ dxc, converter = sys.argv[1:]
 root = os.path.join(os.path.dirname(__file__), "shaders")
 
 
-def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None, expect_switch=None, expect_loop=None, expect_grad=None, expect_bias_scale=False, expect_fetch=False, expect_write=False, expect_query=False, expect_phi=True, expect_atomic=None, expect_error=None):
+def compile_case(temp, filename, expect_success, resource_kind, success_description=None, expect_sampling_only=False, source_dir=None, expect_switch=None, expect_loop=None, expect_grad=None, expect_bias_scale=False, expect_fetch=False, expect_write=False, expect_query=False, expect_phi=True, expect_atomic=None, expect_error=None, expect_lod_query=False):
     source_dir = source_dir or ("bounded-descriptor" if expect_success else "bounded-descriptor-reject")
     source = os.path.join(root, source_dir, filename)
     dxil = os.path.join(temp, filename + ".dxil")
@@ -79,6 +79,9 @@ def compile_case(temp, filename, expect_success, resource_kind, success_descript
             if expect_query and "OpImageQuerySizeLod" not in assembly:
                 sys.stderr.write("Expected OpImageQuerySizeLod in bounded GetDimensions case %s.\n" % filename)
                 raise SystemExit(1)
+            if expect_lod_query and assembly.count("OpImageQueryLod") < 256:
+                sys.stderr.write("Expected 256 bounded OpImageQueryLod operations in case %s.\\n" % filename)
+                raise SystemExit(1)
     else:
         expected = expect_error or "Bounded descriptor heap mode cannot lower this non-uniform resource type."
         sampling_only = "Bounded descriptor handle is sampling-only."
@@ -111,6 +114,7 @@ with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "nonuniform-texture-atomic-add-2d-array.hlsl", True, "Texture2DArray atomic", "divergent Texture2DArray InterlockedAdd fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_atomic="OpAtomicIAdd")
     compile_case(temp, "nonuniform-texture-atomic-add-3d.hlsl", True, "Texture3D atomic", "divergent Texture3D InterlockedAdd fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_atomic="OpAtomicIAdd")
     compile_case(temp, "nonuniform-texture-sampler-shared-index.hlsl", True, "shared-index texture and sampler", "shared-index divergent texture and sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True)
+    compile_case(temp, "nonuniform-texture-sampler-calculate-lod.hlsl", True, "CalculateLOD", "shared-index divergent CalculateLOD fallback", source_dir="bounded-descriptor-reject", expect_lod_query=True)
     compile_case(temp, "nonuniform-texture-sampler-independent-indices.hlsl", False, "independent texture and sampler indices", source_dir="bounded-descriptor-reject", expect_error="Bounded sampling fallback cannot lower two independently divergent opaque handles.")
     compile_case(temp, "nonuniform-texture-get-dimensions.hlsl", True, "GetDimensions texture", "divergent GetDimensions query fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_query=True)
     compile_case(temp, "nonuniform-sampler-sample-level.hlsl", True, "SampleLevel sampler", "divergent SampleLevel sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
