@@ -79,12 +79,18 @@ static bool validate_spirv(const void *code, size_t size)
 	       (expected_failure && !unexpected_failure);
 }
 
+static void spirv_cross_error_callback(void *, const char *error)
+{
+	LOGE("SPIRV-Cross message: %s\\n", error ? error : "unknown error");
+}
+
 static std::string convert_to_glsl(const void *code, size_t size)
 {
 	std::string ret;
 	spvc_context context;
 	if (spvc_context_create(&context) != SPVC_SUCCESS)
 		return ret;
+	spvc_context_set_error_callback(context, spirv_cross_error_callback, nullptr);
 
 	spvc_parsed_ir ir;
 	if (spvc_context_parse_spirv(context, static_cast<const SpvId *>(code), size / sizeof(uint32_t), &ir) !=
