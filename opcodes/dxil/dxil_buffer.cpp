@@ -37,6 +37,10 @@
 
 namespace dxil_spv
 {
+bool build_bounded_constant_index_resource_handle(Converter::Impl &impl,
+                                                  const Converter::Impl::ResourceMeta &meta,
+                                                  uint32_t descriptor_index, spv::Id *handle_id);
+
 static bool type_needs_storage_16bit_cast(Converter::Impl &impl, const llvm::Type *element_type)
 {
 	// SM 6.0 shenanigans. The store operations are tagged as 16-bit,
