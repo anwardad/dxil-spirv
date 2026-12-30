@@ -33,8 +33,37 @@
 #include "dxil_ags.hpp"
 #include "dxil_geometry.hpp"
 
+#include "llvm/IR/Instructions.h"
+
 namespace dxil_spv
 {
+static const llvm::Value *get_bounded_descriptor_index_source(const llvm::Value *value)
+{
+	while (value)
+	{
+		if (const auto *cast = llvm::dyn_cast<llvm::CastInst>(value))
+		{
+			value = cast->getOperand(0);
+			continue;
+		}
+
+		if (const auto *call = llvm::dyn_cast<llvm::CallInst>(value))
+		{
+			const llvm::Function *callee = call->getCalledFunction();
+			if (callee && callee->getName().startswith("dx.op.nonUniformResourceIndex") &&
+			    call->arg_size() > 1)
+			{
+				value = call->getArgOperand(1);
+				continue;
+			}
+		}
+
+		break;
+	}
+
+	return value;
+}
+
 uint32_t get_bounded_descriptor_array_count(Converter::Impl &impl, spv::Id variable_id)
 {
 	if (!impl.options.bounded_descriptor_heap || !variable_id)
@@ -1888,6 +1917,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			meta.deferred_sampling_handle = deferred_sampling_handle;
 			meta.reference = reference;
 			meta.descriptor_index_id = descriptor_index_id;
+			meta.descriptor_index_value = get_bounded_descriptor_index_source(instruction_offset);
 			meta.non_uniform = is_non_uniform;
 			meta.index_offset_id = offset_id;
 			meta.var_alias_group = std::move(raw_declarations);
@@ -2018,6 +2048,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			meta.deferred_sampling_handle = deferred_sampling_handle;
 			meta.reference = reference;
 			meta.descriptor_index_id = descriptor_index_id;
+			meta.descriptor_index_value = get_bounded_descriptor_index_source(instruction_offset);
 			meta.non_uniform = is_non_uniform;
 			meta.index_offset_id = offset_id;
 			meta.var_alias_group = std::move(raw_declarations);
@@ -2228,6 +2259,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			meta = incoming_meta;
 			meta.reference = reference;
 			meta.descriptor_index_id = descriptor_index_id;
+			meta.descriptor_index_value = get_bounded_descriptor_index_source(instruction_offset);
 			meta.non_uniform = is_non_uniform;
 			
 			meta.storage = storage;
@@ -2268,6 +2300,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 		meta.deferred_sampling_handle = deferred_sampling_handle;
 		meta.reference = reference;
 		meta.descriptor_index_id = descriptor_index_id;
+			meta.descriptor_index_value = get_bounded_descriptor_index_source(instruction_offset);
 		meta.non_uniform = is_non_uniform;
 		meta.sampling_only = resource_handle_used_only_for_supported_ops(instruction, impl.bitcode_parser.get_module());
 
