@@ -712,6 +712,7 @@ static spv::Id build_bounded_descriptor_pointer_select(Converter::Impl &impl,
 		access->add_id(descriptor_array_id);
 		access->add_id(builder.makeUintConstant(i));
 		impl.add(access);
+		impl.id_to_type[access->id] = pointer_type_id;
 		pointers[i] = access->id;
 	}
 	for (uint32_t i = descriptor_count; i < tree_count; i++)
@@ -737,6 +738,7 @@ static spv::Id build_bounded_descriptor_pointer_select(Converter::Impl &impl,
 			select->add_id(pointers[i * 2 + 1]);
 			select->add_id(pointers[i * 2]);
 			impl.add(select);
+			impl.id_to_type[select->id] = pointer_type_id;
 			next[i] = select->id;
 		}
 
@@ -2315,11 +2317,12 @@ bool build_bounded_constant_index_resource_pointer(Converter::Impl &impl,
 	auto &builder = impl.builder();
 	spv::Id base_type_id = builder.getDerefTypeId(meta.reference.var_id);
 	spv::Id element_type_id = builder.getContainedTypeId(base_type_id);
-	auto *access = impl.allocate(spv::OpAccessChain,
-	                             builder.makePointer(meta.storage, element_type_id));
+	spv::Id pointer_type_id = builder.makePointer(meta.storage, element_type_id);
+	auto *access = impl.allocate(spv::OpAccessChain, pointer_type_id);
 	access->add_id(meta.reference.var_id);
 	access->add_id(builder.makeUintConstant(descriptor_index));
 	impl.add(access);
+	impl.id_to_type[access->id] = pointer_type_id;
 
 	/* OpImageTexelPointer takes a pointer to the storage image descriptor,
 	 * unlike sampling operations which consume the loaded OpTypeImage value. */
