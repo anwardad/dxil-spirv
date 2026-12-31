@@ -949,7 +949,8 @@ static spv::Id build_physical_address_indexing_from_ssbo(Converter::Impl &impl, 
 }
 
 static spv::Id build_load_physical_uav_counter(Converter::Impl &impl, const Converter::Impl::ResourceReference &counter,
-                                               const llvm::Value *offset, const llvm::CallInst *instruction)
+                                               const llvm::Value *offset, const llvm::CallInst *instruction,
+                                               spv::Id bounded_descriptor_index = 0)
 {
 	auto &builder = impl.builder();
 
@@ -984,8 +985,10 @@ static spv::Id build_load_physical_uav_counter(Converter::Impl &impl, const Conv
 		chain_op->add_id(load_ptr->id);
 		chain_op->add_id(builder.makeUintConstant(0));
 
-		spv::Id offset_id = build_bindless_heap_offset(impl, counter, DESCRIPTOR_QA_TYPE_RAW_VA_BIT,
-		                                               counter.base_resource_is_array ? offset : nullptr);
+		spv::Id offset_id = bounded_descriptor_index && counter.base_resource_is_array ?
+				bounded_descriptor_index :
+				build_bindless_heap_offset(impl, counter, DESCRIPTOR_QA_TYPE_RAW_VA_BIT,
+				                           counter.base_resource_is_array ? offset : nullptr);
 		chain_op->add_id(offset_id);
 		chain_op->add_id(builder.makeUintConstant(0));
 		chain_op->add_id(builder.makeUintConstant(impl.options.physical_address_descriptor_offset));
@@ -1000,8 +1003,10 @@ static spv::Id build_load_physical_uav_counter(Converter::Impl &impl, const Conv
 		chain_op->add_id(counter.var_id);
 		chain_op->add_id(builder.makeUintConstant(0));
 
-		spv::Id offset_id = build_bindless_heap_offset(impl, counter, DESCRIPTOR_QA_TYPE_RAW_VA_BIT,
-		                                               counter.base_resource_is_array ? offset : nullptr);
+		spv::Id offset_id = bounded_descriptor_index && counter.base_resource_is_array ?
+				bounded_descriptor_index :
+				build_bindless_heap_offset(impl, counter, DESCRIPTOR_QA_TYPE_RAW_VA_BIT,
+				                           counter.base_resource_is_array ? offset : nullptr);
 		offset_id = build_physical_address_indexing_from_ssbo(impl, offset_id);
 
 		chain_op->add_id(offset_id);
@@ -1021,6 +1026,29 @@ static spv::Id build_load_physical_uav_counter(Converter::Impl &impl, const Conv
 
 	impl.add(load_op);
 	return load_op->id;
+}
+
+/* Bounded buffer access dispatch already selected a constant resource slot.
+ * Reload the matching hidden UAV-counter address at that same slot instead
+ * of carrying a dynamically indexed physical counter address across lanes. */
+spv::Id build_bounded_constant_index_uav_counter(Converter::Impl &impl,
+                                                const Converter::Impl::ResourceMeta &meta,
+                                                uint32_t descriptor_index)
+{
+	const auto &counter = meta.counter_reference;
+
+	if (!impl.options.bounded_descriptor_heap ||
+	    meta.counter_storage != spv::StorageClassPhysicalStorageBuffer ||
+	    !counter.bindless || !counter.var_id)
+		return 0;
+
+	/* A non-array counter reference is already a single, statically selected
+	 * counter address. */
+	if (!counter.base_resource_is_array)
+		return meta.counter_var_id;
+
+	return build_load_physical_uav_counter(impl, counter, nullptr, nullptr,
+	                                      impl.builder().makeUintConstant(descriptor_index));
 }
 
 static spv::StorageClass get_resource_storage_class(Converter::Impl &impl, spv::Id base_resource_id)

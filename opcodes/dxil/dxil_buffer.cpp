@@ -2127,9 +2127,21 @@ static bool build_bounded_ssbo_case_meta(
 			}
 			slot_meta.counter_var_id = counter_pointer_id;
 		}
+		else if (slot_meta.counter_storage == spv::StorageClassPhysicalStorageBuffer)
+		{
+			spv::Id counter_address_id = build_bounded_constant_index_uav_counter(
+					impl, slot_meta, descriptor_index);
+			if (!counter_address_id)
+			{
+				LOGE("Bounded SSBO dispatch could not reload physical UAV counter at slot %u.\n",
+				     descriptor_index);
+				return false;
+			}
+			slot_meta.counter_var_id = counter_address_id;
+		}
 		else
 		{
-			LOGE("Bounded SSBO dispatch does not support physical-address UAV counters.\n");
+			LOGE("Bounded SSBO dispatch encountered an unknown UAV counter storage class.\n");
 			return false;
 		}
 	}

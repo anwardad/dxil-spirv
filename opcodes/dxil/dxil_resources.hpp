@@ -81,6 +81,11 @@ bool resource_handle_is_uniform_readonly_descriptor(Converter::Impl &impl, const
 /* Returns the fixed descriptor-array length for a bounded bindless heap variable. */
 uint32_t get_bounded_descriptor_array_count(Converter::Impl &impl, spv::Id variable_id);
 
+/* Reload a physical UAV counter address at a bounded constant descriptor slot. */
+spv::Id build_bounded_constant_index_uav_counter(Converter::Impl &impl,
+                                                const Converter::Impl::ResourceMeta &meta,
+                                                uint32_t descriptor_index);
+
 bool type_is_composite_return_value(llvm::Type *type);
 llvm::Type *get_composite_element_type(llvm::Type *type);
 unsigned get_composite_element_count(llvm::Type *type);
