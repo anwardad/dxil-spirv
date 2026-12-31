@@ -1429,6 +1429,15 @@ static bool build_load_resource_handle(Converter::Impl &impl, spv::Id base_resou
 				deferred_sampling_handle = true;
 				is_non_uniform = false;
 			}
+			else if (reference.resource_kind == DXIL::ResourceKind::CBuffer &&
+					(storage == spv::StorageClassUniform || storage == spv::StorageClassStorageBuffer) &&
+					reference.bindless && instruction_offset_value)
+			{
+				/* CBV loads are memory operations. Keep a slot-zero pointer and
+				 * lower each load through constant-index descriptor cases. */
+				deferred_buffer_handle = true;
+				is_non_uniform = false;
+			}
 			else if (storage != spv::StorageClassStorageBuffer ||
 					!reference.bindless || !instruction_offset_value)
 			{
@@ -1867,8 +1876,8 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 
 			Vector<Converter::Impl::RawDeclarationVariable> raw_declarations;
 			spv::Id loaded_id = 0;
-			spv::Id offset_id = 0;
 			spv::Id resource_id = 0;
+			spv::Id descriptor_index_id = 0;
 			raw_declarations.reserve(reference.var_alias_group.size());
 
 			Converter::Impl::ResourceMetaInstrumentation instrumentation = {};
@@ -1878,9 +1887,9 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 				resource_id = reference.var_id;
 				if (!build_load_resource_handle(impl, resource_id, reference, descriptor_type, instruction,
 												instruction_offset, non_uniform, is_non_uniform,
-												nullptr, &loaded_id, &offset_id, &instrumentation))
+												nullptr, &loaded_id, &descriptor_index_id, &instrumentation))
 				{
-					LOGE("Failed to load SRV resource handle.\n");
+					LOGE("Failed to load CBV resource handle.\n");
 					return false;
 				}
 			}
@@ -1888,11 +1897,13 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			for (auto &alias : reference.var_alias_group)
 			{
 				resource_id = alias.var_id;
+				spv::Id alias_descriptor_index_id = 0;
+				spv::Id *descriptor_index_ptr = descriptor_index_id ? &alias_descriptor_index_id : &descriptor_index_id;
 				if (!build_load_resource_handle(impl, resource_id, reference, descriptor_type,
-												instruction, instruction_offset, non_uniform, is_non_uniform,
-												nullptr, &loaded_id, &offset_id, &instrumentation))
+													instruction, instruction_offset, non_uniform, is_non_uniform,
+												nullptr, &loaded_id, descriptor_index_ptr, &instrumentation))
 				{
-					LOGE("Failed to load SRV resource handle.\n");
+					LOGE("Failed to load CBV resource handle.\n");
 					return false;
 				}
 
@@ -3147,6 +3158,9 @@ bool emit_gep_as_cbuffer_scalar_offset(Converter::Impl &impl, const llvm::GetEle
 	return true;
 }
 
+static bool emit_bounded_cbv_dispatch(Converter::Impl &impl, const llvm::CallInst *instruction,
+                                          const Converter::Impl::ResourceMeta &input_meta, bool legacy);
+
 bool emit_cbuffer_load_instruction(Converter::Impl &impl, const llvm::CallInst *instruction)
 {
 	auto &builder = impl.builder();
@@ -3163,6 +3177,9 @@ bool emit_cbuffer_load_instruction(Converter::Impl &impl, const llvm::CallInst *
 	else
 	{
 		auto &meta = impl.handle_to_resource_meta[ptr_id];
+
+		if (meta.deferred_buffer_handle)
+			return emit_bounded_cbv_dispatch(impl, instruction, meta, false);
 
 		if (meta.storage == spv::StorageClassPhysicalStorageBuffer)
 		{
@@ -3302,6 +3319,9 @@ bool emit_cbuffer_load_legacy_instruction(Converter::Impl &impl, const llvm::Cal
 	{
 		auto &meta = impl.handle_to_resource_meta[ptr_id];
 
+			if (meta.deferred_buffer_handle)
+				return emit_bounded_cbv_dispatch(impl, instruction, meta, true);
+
 		auto *result_type = instruction->getType();
 
 		if (!type_is_composite_return_value(result_type))
@@ -3398,6 +3418,258 @@ bool emit_cbuffer_load_legacy_instruction(Converter::Impl &impl, const llvm::Cal
 		}
 	}
 
+	return true;
+}
+
+static bool build_bounded_constant_index_cbv_pointer(Converter::Impl &impl, spv::Id descriptor_array_id,
+                                                       spv::StorageClass storage, uint32_t descriptor_index,
+                                                       spv::Id *pointer_id)
+{
+	auto &builder = impl.builder();
+	if (!descriptor_array_id || !pointer_id ||
+	    builder.getStorageClass(descriptor_array_id) != storage ||
+	    (storage != spv::StorageClassUniform && storage != spv::StorageClassStorageBuffer))
+		return false;
+
+	uint32_t descriptor_count = get_bounded_descriptor_array_count(impl, descriptor_array_id);
+	spv::Id array_type_id = builder.getDerefTypeId(descriptor_array_id);
+	if (!descriptor_count || descriptor_index >= descriptor_count ||
+	    builder.getOpCode(array_type_id) != spv::OpTypeArray)
+		return false;
+
+	spv::Id element_type_id = builder.getContainedTypeId(array_type_id);
+	spv::Id pointer_type_id = builder.makePointer(storage, element_type_id);
+	auto *access = impl.allocate(spv::OpAccessChain, pointer_type_id);
+	access->add_id(descriptor_array_id);
+	access->add_id(builder.makeUintConstant(descriptor_index));
+	impl.add(access);
+	impl.id_to_type[access->id] = pointer_type_id;
+	*pointer_id = access->id;
+	return true;
+}
+
+static uint32_t get_bounded_cbv_descriptor_count(Converter::Impl &impl,
+                                                  const Converter::Impl::ResourceMeta &meta)
+{
+	if (meta.reference.var_id)
+		return get_bounded_descriptor_array_count(impl, meta.reference.var_id);
+	for (auto &alias : meta.reference.var_alias_group)
+	{
+		uint32_t count = get_bounded_descriptor_array_count(impl, alias.var_id);
+		if (count)
+			return count;
+	}
+	return 0;
+}
+
+static bool build_bounded_cbv_case_meta(Converter::Impl &impl,
+                                        const Converter::Impl::ResourceMeta &meta,
+                                        uint32_t descriptor_index,
+                                        Converter::Impl::ResourceMeta &slot_meta,
+                                        spv::Id &slot_handle_id)
+{
+	slot_meta = meta;
+	spv::Id primary_array_id = meta.reference.var_id;
+	if (!primary_array_id && !meta.reference.var_alias_group.empty())
+		primary_array_id = meta.reference.var_alias_group.front().var_id;
+
+	spv::Id primary_pointer_id = 0;
+	if (!build_bounded_constant_index_cbv_pointer(impl, primary_array_id, meta.storage,
+	                                               descriptor_index, &primary_pointer_id))
+	{
+		LOGE("Bounded CBV dispatch could not build descriptor slot %u.\n", descriptor_index);
+		return false;
+	}
+
+	slot_meta.var_id = primary_pointer_id;
+	slot_meta.deferred_buffer_handle = false;
+	slot_meta.deferred_sampling_handle = false;
+	slot_meta.non_uniform = false;
+	slot_meta.descriptor_index_id = impl.builder().makeUintConstant(descriptor_index);
+
+	for (auto &alias : slot_meta.var_alias_group)
+	{
+		const Converter::Impl::RawDeclarationVariable *base_alias = nullptr;
+		for (auto &candidate : meta.reference.var_alias_group)
+		{
+			if (candidate.declaration.type == alias.declaration.type &&
+			    candidate.declaration.width == alias.declaration.width &&
+			    candidate.declaration.vecsize == alias.declaration.vecsize)
+			{
+				base_alias = &candidate;
+				break;
+			}
+		}
+
+		if (!base_alias)
+		{
+			LOGE("Bounded CBV dispatch could not match a resource alias.\n");
+			return false;
+		}
+
+		spv::Id alias_pointer_id = 0;
+		if (!build_bounded_constant_index_cbv_pointer(impl, base_alias->var_id, meta.storage,
+		                                                descriptor_index, &alias_pointer_id))
+		{
+			LOGE("Bounded CBV dispatch could not build an alias at slot %u.\n", descriptor_index);
+			return false;
+		}
+		alias.var_id = alias_pointer_id;
+	}
+
+	slot_handle_id = primary_pointer_id;
+	return true;
+}
+
+static bool begin_bounded_cbv_dispatch(Converter::Impl &impl, spv::Id descriptor_index_id,
+                                       uint32_t descriptor_count,
+                                       Vector<CFGNode *> &case_nodes, CFGNode *&merge_node)
+{
+	if (!impl.current_node_pool || !impl.current_cfg_node || !impl.current_block ||
+	    !descriptor_index_id || !descriptor_count || descriptor_count > 256)
+	{
+		LOGE("Bounded CBV dispatch cannot access the active CFG node pool.\n");
+		return false;
+	}
+
+	CFGNode *source_node = impl.current_cfg_node;
+	source_node->clear_branches();
+	source_node->ir.merge_info = {};
+	source_node->ir.terminator = {};
+
+	CFGNode *dispatch_node = impl.current_node_pool->create_node();
+	merge_node = impl.current_node_pool->create_node();
+	dispatch_node->name = "bounded-cbv-dispatch";
+	merge_node->name = "bounded-cbv-merge";
+
+	source_node->ir.terminator.type = Terminator::Type::Branch;
+	source_node->ir.terminator.direct_block = dispatch_node;
+	source_node->add_branch(dispatch_node);
+
+	dispatch_node->ir.merge_info.merge_type = MergeType::Selection;
+	dispatch_node->ir.merge_info.merge_block = merge_node;
+	dispatch_node->ir.terminator.type = Terminator::Type::Switch;
+	dispatch_node->ir.terminator.conditional_id = descriptor_index_id;
+
+	case_nodes.clear();
+	case_nodes.reserve(descriptor_count);
+	for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
+		case_nodes.push_back(impl.current_node_pool->create_node());
+
+	Terminator::Case default_case = {};
+	default_case.node = case_nodes[0];
+	default_case.is_default = true;
+	dispatch_node->ir.terminator.cases.push_back(default_case);
+	dispatch_node->add_branch(case_nodes[0]);
+
+	for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
+	{
+		CFGNode *case_node = case_nodes[descriptor_index];
+		case_node->ir.terminator.type = Terminator::Type::Branch;
+		case_node->ir.terminator.direct_block = merge_node;
+		case_node->add_branch(merge_node);
+
+		if (descriptor_index != 0)
+		{
+			Terminator::Case switch_case = {};
+			switch_case.node = case_node;
+			switch_case.value = descriptor_index;
+			switch_case.global_order = descriptor_index;
+			dispatch_node->ir.terminator.cases.push_back(switch_case);
+			dispatch_node->add_branch(case_node);
+		}
+	}
+
+	impl.current_cfg_node = merge_node;
+	impl.current_block = &merge_node->ir.operations;
+	return true;
+}
+
+static bool emit_bounded_cbv_dispatch(Converter::Impl &impl, const llvm::CallInst *instruction,
+                                      const Converter::Impl::ResourceMeta &input_meta, bool legacy)
+{
+	/* Copy before inserting per-slot metadata entries, which can rehash the map. */
+	auto meta = input_meta;
+	uint32_t descriptor_count = get_bounded_cbv_descriptor_count(impl, meta);
+	if (!meta.descriptor_index_id || !descriptor_count || descriptor_count > 256 ||
+	    !meta.reference.bindless ||
+	    (meta.storage != spv::StorageClassUniform && meta.storage != spv::StorageClassStorageBuffer))
+	{
+		LOGE("Bounded CBV dispatch requires a bounded bindless constant-buffer descriptor and index.\n");
+		return false;
+	}
+
+	Vector<CFGNode *> case_nodes;
+	CFGNode *merge_node = nullptr;
+	if (!begin_bounded_cbv_dispatch(impl, meta.descriptor_index_id, descriptor_count, case_nodes, merge_node))
+		return false;
+
+	const llvm::Value *handle_value = instruction->getOperand(1);
+	spv::Id original_handle_id = impl.get_id_for_value(handle_value);
+	spv::Id original_result_id = impl.get_id_for_value(instruction);
+
+	PHI result_phi = {};
+	result_phi.id = original_result_id;
+	result_phi.incoming.reserve(descriptor_count);
+
+	for (uint32_t descriptor_index = 0; descriptor_index < descriptor_count; descriptor_index++)
+	{
+		CFGNode *case_node = case_nodes[descriptor_index];
+		impl.current_cfg_node = case_node;
+		impl.current_block = &case_node->ir.operations;
+
+		Converter::Impl::ResourceMeta slot_meta = {};
+		spv::Id slot_handle_id = 0;
+		if (!build_bounded_cbv_case_meta(impl, meta, descriptor_index, slot_meta, slot_handle_id))
+		{
+			impl.value_map[handle_value] = original_handle_id;
+			impl.value_map[instruction] = original_result_id;
+			return false;
+		}
+
+		impl.handle_to_resource_meta[slot_handle_id] = std::move(slot_meta);
+		impl.value_map[handle_value] = slot_handle_id;
+		impl.value_map[instruction] = impl.spirv_module.allocate_id();
+
+		bool success = legacy ?
+			emit_cbuffer_load_legacy_instruction(impl, instruction) :
+			emit_cbuffer_load_instruction(impl, instruction);
+		if (!success)
+		{
+			impl.value_map[handle_value] = original_handle_id;
+			impl.value_map[instruction] = original_result_id;
+			return false;
+		}
+
+		IncomingValue incoming = {};
+		incoming.block = case_node;
+		incoming.id = impl.get_id_for_value(instruction);
+		spv::Id incoming_type_id = impl.get_type_id(incoming.id);
+		if (!result_phi.type_id)
+			result_phi.type_id = incoming_type_id;
+		else if (result_phi.type_id != incoming_type_id)
+		{
+			LOGE("Bounded CBV switch cases produced incompatible result types.\n");
+			impl.value_map[handle_value] = original_handle_id;
+			impl.value_map[instruction] = original_result_id;
+			return false;
+		}
+		result_phi.incoming.push_back(incoming);
+		impl.value_map[handle_value] = original_handle_id;
+	}
+
+	if (!result_phi.type_id)
+	{
+		LOGE("Bounded CBV switch did not produce a typed result.\n");
+		impl.value_map[instruction] = original_result_id;
+		return false;
+	}
+
+	impl.id_to_type[original_result_id] = result_phi.type_id;
+	merge_node->ir.phi.push_back(std::move(result_phi));
+	impl.value_map[instruction] = original_result_id;
+	impl.current_cfg_node = merge_node;
+	impl.current_block = &merge_node->ir.operations;
 	return true;
 }
 

@@ -572,7 +572,7 @@ struct Converter::Impl
 		/* The original divergent handle is replaced by a slot-zero placeholder;
 		 * sampling lowering reloads each descriptor slot with a constant index. */
 		bool deferred_sampling_handle;
-		/* Buffer descriptor handles are placeholders; each access is lowered through a slot switch. */
+		/* Buffer and CBV descriptor handles are placeholders; each access uses constant slots. */
 		bool deferred_buffer_handle;
 		bool rov;
 		bool force_scalar_alignment;
