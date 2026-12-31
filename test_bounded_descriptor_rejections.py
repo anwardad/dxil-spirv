@@ -232,6 +232,7 @@ with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "uniform-texture-sampler-explicit-nonuniform.bindless.bounded.sm66.frag", True, "explicitly marked wave-uniform texture and sampler")
     compile_case(temp, "raw-buffer-heap.ssbo.bindless.bounded.sm66.frag", True, "SSBO", "divergent SSBO pointer selection and atomic add", expect_atomic="OpAtomicIAdd", expect_select=True)
     compile_case(temp, "nonuniform-ssbo-counter.hlsl", True, "SSBO UAV counter", "divergent structured-buffer atomic counter operations", source_dir="bounded-descriptor-reject", expect_atomic="OpAtomicIAdd", expect_switch=True, expect_switch_case_count=42, expect_array_lengths=(15,))
+    compile_case(temp, "nonuniform-structured-buffer-load-store.hlsl", True, "structured-buffer SRV/UAV", "divergent structured-buffer load and store dispatch", source_dir="bounded-descriptor-reject", expect_switch=True, expect_switch_case_count=28, expect_array_lengths=(15,))
     compile_case(temp, "nonuniform-cbv.hlsl", True, "CBV", "divergent constant-buffer descriptor loads", source_dir="bounded-descriptor-reject", expect_switch=True, expect_array_lengths=(15,))
     compile_case(temp, "nonuniform-texture.hlsl", True, "texture", "divergent implicit-LOD Sample texture fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True)
     compile_case(temp, "nonuniform-sampler.hlsl", True, "sampler", "divergent implicit-LOD Sample sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True)
