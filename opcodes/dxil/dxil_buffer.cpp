@@ -1942,7 +1942,7 @@ static bool begin_bounded_atomic_dispatch(Converter::Impl &impl, spv::Id descrip
 	if (!impl.current_node_pool || !impl.current_cfg_node || !impl.current_block ||
 	    !descriptor_index_id || !descriptor_count || descriptor_count > 256)
 	{
-		LOGE("Bounded atomic dispatch cannot access the active CFG node pool.\\n");
+		LOGE("Bounded atomic dispatch cannot access the active CFG node pool.\n");
 		return false;
 	}
 
@@ -2054,7 +2054,7 @@ static bool build_bounded_ssbo_case_meta(
 	if (!build_bounded_constant_index_ssbo_pointer(
 				impl, primary_array_id, descriptor_index, &primary_pointer_id))
 	{
-		LOGE("Bounded SSBO dispatch could not build descriptor slot %u.\\n", descriptor_index);
+		LOGE("Bounded SSBO dispatch could not build descriptor slot %u.\n", descriptor_index);
 		return false;
 	}
 
@@ -2063,7 +2063,7 @@ static bool build_bounded_ssbo_case_meta(
 	slot_meta.deferred_sampling_handle = false;
 	slot_meta.non_uniform = false;
 	slot_meta.descriptor_index_id = impl.builder().makeUintConstant(descriptor_index);
- 
+
 	/* UAV counters are separate descriptors. The original counter pointer may
 	 * be the slot-zero placeholder created for a deferred bindless handle, so
 	 * rebuild it at this switch case's constant descriptor slot. */
@@ -2073,7 +2073,7 @@ static bool build_bounded_ssbo_case_meta(
 
 		if (!counter_reference.bindless)
 		{
-			LOGE("Bounded SSBO dispatch cannot select a non-bindless UAV counter.\\n");
+			LOGE("Bounded SSBO dispatch cannot select a non-bindless UAV counter.\n");
 			return false;
 		}
 
@@ -2097,7 +2097,7 @@ static bool build_bounded_ssbo_case_meta(
 			if (!build_bounded_constant_index_ssbo_pointer(
 						impl, counter_array_id, descriptor_index, &counter_buffer_pointer_id))
 			{
-				LOGE("Bounded SSBO dispatch could not build UAV counter descriptor slot %u.\\n",
+				LOGE("Bounded SSBO dispatch could not build UAV counter descriptor slot %u.\n",
 				     descriptor_index);
 				return false;
 			}
@@ -2121,7 +2121,7 @@ static bool build_bounded_ssbo_case_meta(
 			if (!build_bounded_constant_index_resource_pointer(
 						impl, counter_meta, descriptor_index, &counter_pointer_id))
 			{
-				LOGE("Bounded SSBO dispatch could not build image UAV counter descriptor slot %u.\\n",
+				LOGE("Bounded SSBO dispatch could not build image UAV counter descriptor slot %u.\n",
 				     descriptor_index);
 				return false;
 			}
@@ -2129,7 +2129,7 @@ static bool build_bounded_ssbo_case_meta(
 		}
 		else
 		{
-			LOGE("Bounded SSBO dispatch does not support physical-address UAV counters.\\n");
+			LOGE("Bounded SSBO dispatch does not support physical-address UAV counters.\n");
 			return false;
 		}
 	}
@@ -2151,7 +2151,7 @@ static bool build_bounded_ssbo_case_meta(
 
 		if (!base_alias)
 		{
-			LOGE("Bounded SSBO dispatch could not match a resource alias.\\n");
+			LOGE("Bounded SSBO dispatch could not match a resource alias.\n");
 			return false;
 		}
 
@@ -2159,7 +2159,7 @@ static bool build_bounded_ssbo_case_meta(
 		if (!build_bounded_constant_index_ssbo_pointer(
 					impl, base_alias->var_id, descriptor_index, &alias_pointer_id))
 		{
-			LOGE("Bounded SSBO dispatch could not build an alias at slot %u.\\n", descriptor_index);
+			LOGE("Bounded SSBO dispatch could not build an alias at slot %u.\n", descriptor_index);
 			return false;
 		}
 		alias.var_id = alias_pointer_id;
@@ -2179,7 +2179,7 @@ static bool emit_bounded_ssbo_dispatch(Converter::Impl &impl, const llvm::CallIn
 	if (!meta.descriptor_index_id || !descriptor_count || descriptor_count > 256 ||
 	    !meta.reference.bindless || meta.storage != spv::StorageClassStorageBuffer)
 	{
-		LOGE("Bounded SSBO dispatch requires a bounded bindless storage-buffer handle and descriptor index.\\n");
+		LOGE("Bounded SSBO dispatch requires a bounded bindless storage-buffer handle and descriptor index.\n");
 		return false;
 	}
 
@@ -2245,7 +2245,7 @@ static bool emit_bounded_ssbo_dispatch(Converter::Impl &impl, const llvm::CallIn
 				result_phi.type_id = incoming_type_id;
 			else if (result_phi.type_id != incoming_type_id)
 			{
-				LOGE("Bounded SSBO switch cases produced incompatible result types.\\n");
+				LOGE("Bounded SSBO switch cases produced incompatible result types.\n");
 				impl.value_map[handle_value] = original_handle_id;
 				impl.value_map[instruction] = original_result_id;
 				return false;
@@ -2260,7 +2260,7 @@ static bool emit_bounded_ssbo_dispatch(Converter::Impl &impl, const llvm::CallIn
 	{
 		if (!result_phi.type_id)
 		{
-			LOGE("Bounded SSBO switch did not produce a typed result.\\n");
+			LOGE("Bounded SSBO switch did not produce a typed result.\n");
 			impl.value_map[instruction] = original_result_id;
 			return false;
 		}
@@ -2392,7 +2392,7 @@ bool emit_atomic_binop_instruction(Converter::Impl &impl, const llvm::CallInst *
 		    !meta.reference.bindless || !meta.descriptor_index_id || !descriptor_count || width != RawWidth::B32 ||
 		    (meta.component_type != DXIL::ComponentType::I32 && meta.component_type != DXIL::ComponentType::U32))
 		{
-			LOGE("Bounded image atomic fallback requires a bindless 32-bit integer storage image and a saved descriptor index.\\n");
+			LOGE("Bounded image atomic fallback requires a bindless 32-bit integer storage image and a saved descriptor index.\n");
 			return false;
 		}
 
@@ -2543,7 +2543,7 @@ bool emit_atomic_cmpxchg_instruction(Converter::Impl &impl, const llvm::CallInst
 		    !meta.reference.bindless || !meta.descriptor_index_id || !descriptor_count || width != RawWidth::B32 ||
 		    (meta.component_type != DXIL::ComponentType::I32 && meta.component_type != DXIL::ComponentType::U32))
 		{
-			LOGE("Bounded image compare-exchange fallback requires a bindless 32-bit integer storage image and a saved descriptor index.\\n");
+			LOGE("Bounded image compare-exchange fallback requires a bindless 32-bit integer storage image and a saved descriptor index.\n");
 			return false;
 		}
 
