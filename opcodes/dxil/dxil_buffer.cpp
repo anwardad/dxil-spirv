@@ -2130,7 +2130,8 @@ static bool build_bounded_ssbo_case_meta(
 		else if (slot_meta.counter_storage == spv::StorageClassPhysicalStorageBuffer)
 		{
 			spv::Id counter_address_id = build_bounded_constant_index_uav_counter(
-					impl, slot_meta, descriptor_index);
+					impl, counter_reference.var_id, counter_reference.base_resource_is_array,
+					slot_meta.counter_var_id, descriptor_index);
 			if (!counter_address_id)
 			{
 				LOGE("Bounded SSBO dispatch could not reload physical UAV counter at slot %u.\n",

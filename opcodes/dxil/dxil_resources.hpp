@@ -83,7 +83,9 @@ uint32_t get_bounded_descriptor_array_count(Converter::Impl &impl, spv::Id varia
 
 /* Reload a physical UAV counter address at a bounded constant descriptor slot. */
 spv::Id build_bounded_constant_index_uav_counter(Converter::Impl &impl,
-                                                const Converter::Impl::ResourceMeta &meta,
+                                                spv::Id counter_var_id,
+                                                bool counter_is_array,
+                                                spv::Id fallback_counter_id,
                                                 uint32_t descriptor_index);
 
 bool type_is_composite_return_value(llvm::Type *type);

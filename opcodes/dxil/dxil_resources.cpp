@@ -1032,23 +1032,82 @@ static spv::Id build_load_physical_uav_counter(Converter::Impl &impl, const Conv
  * Reload the matching hidden UAV-counter address at that same slot instead
  * of carrying a dynamically indexed physical counter address across lanes. */
 spv::Id build_bounded_constant_index_uav_counter(Converter::Impl &impl,
-                                                const Converter::Impl::ResourceMeta &meta,
+                                                spv::Id counter_var_id,
+                                                bool counter_is_array,
+                                                spv::Id fallback_counter_id,
                                                 uint32_t descriptor_index)
 {
-	const auto &counter = meta.counter_reference;
-
-	if (!impl.options.bounded_descriptor_heap ||
-	    meta.counter_storage != spv::StorageClassPhysicalStorageBuffer ||
-	    !counter.bindless || !counter.var_id)
+	if (!impl.options.bounded_descriptor_heap)
 		return 0;
 
 	/* A non-array counter reference is already a single, statically selected
 	 * counter address. */
-	if (!counter.base_resource_is_array)
-		return meta.counter_var_id;
+	if (!counter_is_array)
+		return fallback_counter_id;
+	if (!counter_var_id)
+		return 0;
 
-	return build_load_physical_uav_counter(impl, counter, nullptr, nullptr,
-	                                      impl.builder().makeUintConstant(descriptor_index));
+	auto &builder = impl.builder();
+	spv::Id uint_type = builder.makeUintType(32);
+	spv::Id uvec2_type = builder.makeVectorType(uint_type, 2);
+	spv::Id pointer_id = 0;
+
+	if (impl.instrumentation.descriptor_heap_introspection_var_id == counter_var_id)
+	{
+		if (!impl.instrumentation.descriptor_heap_introspection_is_bda)
+		{
+			LOGE("When using introspection variable for UAV counter mapping, it must be BDA based.\n");
+			return 0;
+		}
+
+		auto *chain_op = impl.allocate(
+		    spv::OpAccessChain,
+		    builder.makePointer(spv::StorageClassUniform,
+		                        impl.instrumentation.descriptor_heap_introspection_block_ptr_type_id));
+		chain_op->add_id(impl.instrumentation.descriptor_heap_introspection_var_id);
+		chain_op->add_id(builder.makeUintConstant(0));
+		impl.add(chain_op);
+
+		auto *load_ptr = impl.allocate(
+		    spv::OpLoad, impl.instrumentation.descriptor_heap_introspection_block_ptr_type_id);
+		load_ptr->add_id(chain_op->id);
+		impl.add(load_ptr);
+
+		chain_op = impl.allocate(
+		    spv::OpInBoundsAccessChain,
+		    builder.makePointer(spv::StorageClassPhysicalStorageBuffer, uvec2_type));
+		chain_op->add_id(load_ptr->id);
+		chain_op->add_id(builder.makeUintConstant(0));
+		chain_op->add_id(builder.makeUintConstant(descriptor_index));
+		chain_op->add_id(builder.makeUintConstant(0));
+		chain_op->add_id(builder.makeUintConstant(impl.options.physical_address_descriptor_offset));
+		impl.add(chain_op);
+		pointer_id = chain_op->id;
+	}
+	else
+	{
+		auto *chain_op = impl.allocate(
+		    spv::OpAccessChain,
+		    builder.makePointer(spv::StorageClassStorageBuffer, uvec2_type));
+		chain_op->add_id(counter_var_id);
+		chain_op->add_id(builder.makeUintConstant(0));
+
+		spv::Id offset_id = build_physical_address_indexing_from_ssbo(
+		    impl, builder.makeUintConstant(descriptor_index));
+		chain_op->add_id(offset_id);
+		impl.add(chain_op);
+		pointer_id = chain_op->id;
+	}
+
+	auto *load_op = impl.allocate(spv::OpLoad, uvec2_type);
+	load_op->add_id(pointer_id);
+	if (impl.instrumentation.descriptor_heap_introspection_var_id == counter_var_id)
+	{
+		load_op->add_literal(spv::MemoryAccessAlignedMask);
+		load_op->add_literal(8);
+	}
+	impl.add(load_op);
+	return load_op->id;
 }
 
 static spv::StorageClass get_resource_storage_class(Converter::Impl &impl, spv::Id base_resource_id)
