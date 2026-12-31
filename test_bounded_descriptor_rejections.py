@@ -231,7 +231,7 @@ with tempfile.TemporaryDirectory(prefix="bounded-descriptor-") as temp:
     compile_case(temp, "uniform-texture-sampler.bindless.bounded.sm66.frag", True, "texture and sampler")
     compile_case(temp, "uniform-texture-sampler-explicit-nonuniform.bindless.bounded.sm66.frag", True, "explicitly marked wave-uniform texture and sampler")
     compile_case(temp, "raw-buffer-heap.ssbo.bindless.bounded.sm66.frag", True, "SSBO", "divergent SSBO pointer selection and atomic add", expect_atomic="OpAtomicIAdd", expect_select=True)
-    compile_case(temp, "nonuniform-ssbo-counter.hlsl", True, "SSBO UAV counter", "divergent structured-buffer atomic counter operations", source_dir="bounded-descriptor-reject", expect_atomic="OpAtomicIAdd", expect_atomic_count=3, expect_switch=True, expect_switch_case_count=3)
+    compile_case(temp, "nonuniform-ssbo-counter.hlsl", True, "SSBO UAV counter", "divergent structured-buffer atomic counter operations", source_dir="bounded-descriptor-reject", expect_atomic="OpAtomicIAdd", expect_atomic_count=9, expect_switch=True, expect_switch_case_count=9)
     compile_case(temp, "nonuniform-texture.hlsl", True, "texture", "divergent implicit-LOD Sample texture fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True)
     compile_case(temp, "nonuniform-sampler.hlsl", True, "sampler", "divergent implicit-LOD Sample sampler fallback", source_dir="bounded-descriptor-reject", expect_switch=True, expect_grad=True)
     compile_case(temp, "nonuniform-texture-sample-level.hlsl", True, "SampleLevel texture", "divergent SampleLevel texture fallback", source_dir="bounded-descriptor-reject", expect_switch=True)
