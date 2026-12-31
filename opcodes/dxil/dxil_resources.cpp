@@ -32,6 +32,8 @@
 #include "dxil_waveops.hpp"
 #include "dxil_ags.hpp"
 #include "dxil_geometry.hpp"
+#include "node.hpp"
+#include "node_pool.hpp"
 
 
 namespace dxil_spv
