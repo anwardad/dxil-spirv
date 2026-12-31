@@ -2270,7 +2270,6 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			}
 
 			auto &incoming_meta = impl.handle_to_resource_meta[resource_id];
-			spv::Id descriptor_index_id = 0;
 
 			auto &meta = impl.handle_to_resource_meta[loaded_id];
 			meta = incoming_meta;
