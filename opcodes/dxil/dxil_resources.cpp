@@ -2270,9 +2270,11 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			}
 
 			auto &incoming_meta = impl.handle_to_resource_meta[resource_id];
+			bool deferred_buffer_handle = impl.handle_to_resource_meta[loaded_id].deferred_buffer_handle;
 
 			auto &meta = impl.handle_to_resource_meta[loaded_id];
 			meta = incoming_meta;
+			meta.deferred_buffer_handle = deferred_buffer_handle;
 			meta.reference = reference;
 			meta.descriptor_index_id = descriptor_index_id;
 			meta.descriptor_index_value = get_bounded_descriptor_index_source(instruction_offset);
