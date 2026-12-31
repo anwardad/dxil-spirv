@@ -2000,6 +2000,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			if (impl.llvm_values_using_update_counter.count(instruction) != 0)
 			{
 				auto &counter_reference = get_resource_counter_reference(impl, instruction, resource_range);
+				meta.counter_reference = counter_reference;
 				meta.counter_storage = counter_reference.resource_kind == DXIL::ResourceKind::RawBuffer ?
 				                       spv::StorageClassStorageBuffer : spv::StorageClassUniformConstant;
 

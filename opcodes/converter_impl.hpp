@@ -555,6 +555,9 @@ struct Converter::Impl
 		 * UniformConstant handles, so those operations may need to rebuild
 		 * constant-index accesses before loading the handle. */
 		ResourceReference reference;
+		/* The counter descriptor must be reloaded at the same constant slot as
+		 * its parent UAV when bounded mode lowers a divergent buffer handle. */
+		ResourceReference counter_reference;
 		DXIL::ResourceKind kind;
 		DXIL::ComponentType component_type;
 		unsigned raw_component_vecsize;

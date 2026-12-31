@@ -2063,6 +2063,76 @@ static bool build_bounded_ssbo_case_meta(
 	slot_meta.deferred_sampling_handle = false;
 	slot_meta.non_uniform = false;
 	slot_meta.descriptor_index_id = impl.builder().makeUintConstant(descriptor_index);
+ 
+	/* UAV counters are separate descriptors. The original counter pointer may
+	 * be the slot-zero placeholder created for a deferred bindless handle, so
+	 * rebuild it at this switch case's constant descriptor slot. */
+	if (slot_meta.counter_var_id)
+	{
+		const auto &counter_reference = slot_meta.counter_reference;
+
+		if (!counter_reference.bindless)
+		{
+			LOGE("Bounded SSBO dispatch cannot select a non-bindless UAV counter.\\n");
+			return false;
+		}
+
+		if (slot_meta.counter_storage == spv::StorageClassStorageBuffer)
+		{
+			spv::Id counter_array_id = counter_reference.var_id;
+			if (!counter_array_id)
+			{
+				for (auto &alias : counter_reference.var_alias_group)
+				{
+					if (alias.var_id &&
+					    impl.builder().getStorageClass(alias.var_id) == spv::StorageClassStorageBuffer)
+					{
+						counter_array_id = alias.var_id;
+						break;
+					}
+				}
+			}
+
+			spv::Id counter_buffer_pointer_id = 0;
+			if (!build_bounded_constant_index_ssbo_pointer(
+						impl, counter_array_id, descriptor_index, &counter_buffer_pointer_id))
+			{
+				LOGE("Bounded SSBO dispatch could not build UAV counter descriptor slot %u.\\n",
+				     descriptor_index);
+				return false;
+			}
+
+			auto *counter_access = impl.allocate(
+					spv::OpAccessChain,
+					impl.builder().makePointer(spv::StorageClassStorageBuffer,
+					                           impl.builder().makeUintType(32)));
+			counter_access->add_id(counter_buffer_pointer_id);
+			counter_access->add_id(impl.builder().makeUintConstant(0));
+			impl.add(counter_access);
+			slot_meta.counter_var_id = counter_access->id;
+		}
+		else if (slot_meta.counter_storage == spv::StorageClassUniformConstant)
+		{
+			Converter::Impl::ResourceMeta counter_meta = slot_meta;
+			counter_meta.reference = counter_reference;
+			counter_meta.storage = spv::StorageClassUniformConstant;
+
+			spv::Id counter_pointer_id = 0;
+			if (!build_bounded_constant_index_resource_pointer(
+						impl, counter_meta, descriptor_index, &counter_pointer_id))
+			{
+				LOGE("Bounded SSBO dispatch could not build image UAV counter descriptor slot %u.\\n",
+				     descriptor_index);
+				return false;
+			}
+			slot_meta.counter_var_id = counter_pointer_id;
+		}
+		else
+		{
+			LOGE("Bounded SSBO dispatch does not support physical-address UAV counters.\\n");
+			return false;
+		}
+	}
 
 	/* Rebuild all typed/raw aliases at the same descriptor slot. */
 	for (auto &alias : slot_meta.var_alias_group)
@@ -2556,7 +2626,13 @@ bool emit_buffer_update_counter_instruction(Converter::Impl &impl, const llvm::C
 	if (emit_nvapi_buffer_update_counter(impl, instruction, image_id))
 		return true;
 
-	const auto &meta = impl.handle_to_resource_meta[image_id];
+	auto meta = impl.handle_to_resource_meta[image_id];
+	if (meta.deferred_buffer_handle)
+	{
+		return emit_bounded_ssbo_dispatch(impl, instruction, meta, true,
+				[&]() { return emit_buffer_update_counter_instruction(impl, instruction); });
+	}
+
 	int direction = llvm::cast<llvm::ConstantInt>(instruction->getOperand(2))->getUniqueInteger().getSExtValue();
 
 	if (meta.counter_storage == spv::StorageClassPhysicalStorageBuffer)
