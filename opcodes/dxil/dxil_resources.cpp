@@ -1876,8 +1876,8 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 
 			Vector<Converter::Impl::RawDeclarationVariable> raw_declarations;
 			spv::Id loaded_id = 0;
+			spv::Id offset_id = 0;
 			spv::Id resource_id = 0;
-			spv::Id descriptor_index_id = 0;
 			raw_declarations.reserve(reference.var_alias_group.size());
 
 			Converter::Impl::ResourceMetaInstrumentation instrumentation = {};
@@ -1887,9 +1887,9 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 				resource_id = reference.var_id;
 				if (!build_load_resource_handle(impl, resource_id, reference, descriptor_type, instruction,
 												instruction_offset, non_uniform, is_non_uniform,
-												nullptr, &loaded_id, &descriptor_index_id, &instrumentation))
+												nullptr, &loaded_id, &offset_id, &instrumentation))
 				{
-					LOGE("Failed to load CBV resource handle.\n");
+					LOGE("Failed to load SRV resource handle.\n");
 					return false;
 				}
 			}
@@ -1897,13 +1897,11 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			for (auto &alias : reference.var_alias_group)
 			{
 				resource_id = alias.var_id;
-				spv::Id alias_descriptor_index_id = 0;
-				spv::Id *descriptor_index_ptr = descriptor_index_id ? &alias_descriptor_index_id : &descriptor_index_id;
 				if (!build_load_resource_handle(impl, resource_id, reference, descriptor_type,
-													instruction, instruction_offset, non_uniform, is_non_uniform,
-												nullptr, &loaded_id, descriptor_index_ptr, &instrumentation))
+												instruction, instruction_offset, non_uniform, is_non_uniform,
+												nullptr, &loaded_id, &offset_id, &instrumentation))
 				{
-					LOGE("Failed to load CBV resource handle.\n");
+					LOGE("Failed to load SRV resource handle.\n");
 					return false;
 				}
 
@@ -2238,6 +2236,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			Vector<Converter::Impl::RawDeclarationVariable> raw_declarations;
 			spv::Id loaded_id = 0;
 			spv::Id resource_id = 0;
+			spv::Id descriptor_index_id = 0;
 			raw_declarations.reserve(reference.var_alias_group.size());
 
 			Converter::Impl::ResourceMetaInstrumentation instrumentation = {};
@@ -2247,7 +2246,7 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 				resource_id = reference.var_id;
 				if (!build_load_resource_handle(impl, resource_id, reference, descriptor_type, instruction,
 												instruction_offset, non_uniform, is_non_uniform,
-												nullptr, &loaded_id, nullptr, &instrumentation))
+												nullptr, &loaded_id, &descriptor_index_id, &instrumentation))
 				{
 					LOGE("Failed to load CBV resource handle.\n");
 					return false;
@@ -2257,9 +2256,11 @@ static bool emit_create_handle(Converter::Impl &impl, const llvm::CallInst *inst
 			for (auto &alias : reference.var_alias_group)
 			{
 				resource_id = alias.var_id;
+				spv::Id alias_descriptor_index_id = 0;
+				spv::Id *descriptor_index_ptr = descriptor_index_id ? &alias_descriptor_index_id : &descriptor_index_id;
 				if (!build_load_resource_handle(impl, resource_id, reference, descriptor_type,
-												instruction, instruction_offset, non_uniform, is_non_uniform,
-												nullptr, &loaded_id, nullptr, &instrumentation))
+													instruction, instruction_offset, non_uniform, is_non_uniform,
+												nullptr, &loaded_id, descriptor_index_ptr, &instrumentation))
 				{
 					LOGE("Failed to load CBV resource handle.\n");
 					return false;
@@ -3319,8 +3320,8 @@ bool emit_cbuffer_load_legacy_instruction(Converter::Impl &impl, const llvm::Cal
 	{
 		auto &meta = impl.handle_to_resource_meta[ptr_id];
 
-			if (meta.deferred_buffer_handle)
-				return emit_bounded_cbv_dispatch(impl, instruction, meta, true);
+		if (meta.deferred_buffer_handle)
+			return emit_bounded_cbv_dispatch(impl, instruction, meta, true);
 
 		auto *result_type = instruction->getType();
 
