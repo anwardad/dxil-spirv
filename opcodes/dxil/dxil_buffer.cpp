@@ -1072,7 +1072,8 @@ bool emit_buffer_load_instruction(Converter::Impl &impl, const llvm::CallInst *i
 	if (raw_access_chain)
 		return emit_buffer_load_raw_chain_instruction(impl, instruction, meta, access_meta, element_type, vecsize);
 
-	bool is_typed = meta.kind == DXIL::ResourceKind::TypedBuffer;
+	bool is_typed = meta.kind == DXIL::ResourceKind::TypedBuffer &&
+	                     meta.storage != spv::StorageClassStorageBuffer;
 	auto access = build_buffer_access(impl, instruction, 0, meta.index_offset_id,
 	                                  element_type,
 	                                  vecsize, false);
@@ -1695,7 +1696,8 @@ bool emit_buffer_store_instruction(Converter::Impl &impl, const llvm::CallInst *
 
 	// SSBO operations with min16* types are actually 32-bit.
 	// We only get native 16-bit load-store with native_16bit_operations.
-	bool is_typed = meta.kind == DXIL::ResourceKind::TypedBuffer;
+	bool is_typed = meta.kind == DXIL::ResourceKind::TypedBuffer &&
+	                     meta.storage != spv::StorageClassStorageBuffer;
 	unsigned vecsize;
 
 	if (is_vector)
